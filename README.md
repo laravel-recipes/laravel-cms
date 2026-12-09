@@ -2,7 +2,7 @@
 
 A content management system on Laravel for Rust, built to take over WordPress sites without a big-bang rewrite. Its schema keeps WordPress's IDs and stores block content unchanged, so a site can be imported again and again while WordPress stays live, and a report lists what still needs porting. "Laravel CMS" is a placeholder name.
 
-This first slice has the schema and the WordPress importer. There's no admin or front end yet.
+So far it has the schema, the WordPress importer, and a public site that serves the imported content. There's no admin yet.
 
 ## Import a WordPress site
 
@@ -43,6 +43,20 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 ## The report
 
 The report is the porting worklist: content types without a template, unknown taxonomies, meta keys kept in `fields`, blocks and shortcodes the CMS can't render yet with the entries that use them, and each active plugin marked as ported or not.
+
+## The public site
+
+`cargo run -- serve` serves imported entries on the URLs WordPress used, so links and search rankings carry over:
+
+- `/` is WordPress's static front page, or the latest posts. A front page's own path, such as `/home/`, redirects to `/`.
+- Every other path is an entry's `path`, with WordPress's trailing slash. A URL without the slash redirects to the one with it.
+- Redirection plugin rules run first, matched as that plugin matches them: plain sources ignore case and a trailing slash, and regex sources match anywhere in the path.
+- Drafts and unknown paths are 404s.
+- Yoast's title, description, canonical URL and noindex flag go in the page's head. The main menu is the one in the theme's `primary` location.
+
+Block content renders from its saved HTML, with the block comments removed. WordPress's `caption` and `gallery` shortcodes have renderers. A page using a shortcode or dynamic block without one still renders, without that piece, and its response names what's missing in an `X-Cms-Unrendered` header, such as `shortcode contact-form-7`. A strangler router can keep those pages on WordPress until a port exists.
+
+Images load from the WordPress site's `wp-content/uploads`, so WordPress has to keep serving them until the files move.
 
 ## License
 
