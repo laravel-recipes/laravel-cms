@@ -1,0 +1,78 @@
+use laravel::console::{Console, command};
+use laravel::db::{self, values};
+
+use crate::wordpress::import;
+
+/// Import a WordPress site's content from the `wordpress` connection. Safe to run
+/// again: records keep their WordPress IDs and are updated in place.
+#[command("wp:import")]
+pub async fn wp_import(
+    /// The WordPress site's table prefix.
+    #[arg(long, default_value = "wp_")]
+    prefix: String,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let started = laravel::now();
+    let report = import::run(&prefix).await?;
+    let json = serde_json::to_string_pretty(&report).map_err(|e| laravel::Error::msg(e.to_string()))?;
+
+    db::table("imports")
+        .insert(values! {
+            source: report.source.as_str(), report: json.as_str(),
+            started_at: started.clone(), finished_at: laravel::now(),
+        })
+        .await?;
+    let file = format!("storage/app/imports/{}.json", started.timestamp().as_second());
+    tokio::fs::create_dir_all("storage/app/imports").await?;
+    tokio::fs::write(&file, &json).await?;
+
+    console.success(format!("Imported {}", report.source));
+    for (what, count) in &report.imported {
+        console.line(format!("  {what}: {count}"));
+    }
+    let list = |title: &str, items: Vec<String>, console: &mut Console| {
+        if !items.is_empty() {
+            console.warn(title);
+            for item in items {
+                console.line(format!("  {item}"));
+            }
+        }
+    };
+    list(
+        "Types without a template:",
+        counts(&report.types_without_template),
+        console,
+    );
+    list("Unknown taxonomies:", counts(&report.unknown_taxonomies), console);
+    list(
+        "Meta keys kept in `fields`:",
+        counts(&report.unmapped_meta_keys),
+        console,
+    );
+    let unrendered = |usages: &std::collections::BTreeMap<String, import::Usage>| {
+        usages
+            .iter()
+            .filter(|(_, u)| !u.native)
+            .map(|(name, u)| format!("{name}: {} uses in entries {:?}", u.uses, u.entry_ids))
+            .collect()
+    };
+    list("Blocks with no renderer:", unrendered(&report.blocks), console);
+    list("Shortcodes with no renderer:", unrendered(&report.shortcodes), console);
+    list(
+        "Plugins:",
+        report
+            .plugins
+            .iter()
+            .map(|p| format!("{}: {}", p.plugin, p.status))
+            .collect(),
+        console,
+    );
+    list("Notes:", report.notes.clone(), console);
+    console.line(format!("Full report: {file}"));
+
+    Ok(())
+}
+
+fn counts(map: &std::collections::BTreeMap<String, usize>) -> Vec<String> {
+    map.iter().map(|(name, count)| format!("{name} ({count})")).collect()
+}
