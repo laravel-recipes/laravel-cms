@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use laravel::db::sqlx::AssertSqlSafe;
 use laravel::db::{self, AnyConnection, values};
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -238,7 +239,7 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
         .filter_map(|key| {
             options
                 .get(*key)
-                .map(|value| values! { key: *key, value: Value::from(value.as_str()).to_string() })
+                .map(|value| values! { key: *key, value: Value::from(value.as_str()) })
         })
         .collect();
     report.imported.insert("settings", rows.len());
@@ -271,7 +272,7 @@ async fn import_users(source: &Source, report: &mut Report) -> laravel::Result<(
                 let registered = datetime(registered);
                 values! {
                     id: *id, login: login.as_str(), name: name.as_str(), email: email.as_str(),
-                    password: pass.as_str(), role: role, created_at: registered.clone(), updated_at: registered,
+                    password: pass.as_str(), role: role, created_at: registered, updated_at: registered,
                 }
             })
             .collect();
@@ -364,9 +365,9 @@ async fn import_entries<'a>(
             seo_description: seo_description,
             seo_canonical: seo_canonical,
             seo_noindex: seo_noindex,
-            fields: Value::Object(fields).to_string(),
-            published_at: published.clone(),
-            created_at: published.or(modified.clone()),
+            fields: Value::Object(fields),
+            published_at: published,
+            created_at: published.or(modified),
             updated_at: modified,
         });
     }
@@ -850,9 +851,12 @@ fn report_plugins(options: &HashMap<String, String>, report: &mut Report) {
     }
 }
 
-/// A WordPress DATETIME as text, or None for its zero date.
-fn datetime(value: &str) -> Option<String> {
-    (!value.is_empty() && !value.starts_with("0000-00-00")).then(|| value.to_owned())
+/// A WordPress DATETIME, which its `_gmt` columns hold in UTC, or None for its zero date.
+fn datetime(value: &str) -> Option<Timestamp> {
+    if value.is_empty() || value.starts_with("0000-00-00") {
+        return None;
+    }
+    format!("{}Z", value.replace(' ', "T")).parse().ok()
 }
 
 fn nonzero(id: i64) -> Option<i64> {
@@ -878,7 +882,7 @@ mod tests {
     #[test]
     fn treats_wordpress_zero_dates_as_missing() {
         assert_eq!(datetime("0000-00-00 00:00:00"), None);
-        assert_eq!(datetime("2026-12-09 11:19:21").as_deref(), Some("2026-12-09 11:19:21"));
+        assert_eq!(datetime("2026-12-09 11:19:21"), "2026-12-09T11:19:21Z".parse().ok());
     }
 
     #[test]

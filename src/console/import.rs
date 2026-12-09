@@ -18,7 +18,7 @@ pub async fn wp_import(
 
     db::table("imports")
         .insert(values! {
-            source: report.source.as_str(), report: json.as_str(),
+            source: report.source.as_str(), report: serde_json::to_value(&report).map_err(|e| laravel::Error::msg(e.to_string()))?,
             started_at: started.clone(), finished_at: laravel::now(),
         })
         .await?;
