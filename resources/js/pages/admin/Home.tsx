@@ -1,0 +1,31 @@
+import { Head, Link } from '@inertiajs/react';
+
+interface Props {
+    name: string;
+    role: string;
+}
+
+export default function Home({ name, role }: Props) {
+    return (
+        <>
+            <Head title="Admin" />
+            <div className="flex min-h-screen items-center justify-center bg-[#FDFDFC] px-6 text-[#1b1b18]">
+                <main className="w-full max-w-sm space-y-4">
+                    <h1 className="text-xl font-medium">Hello, {name}</h1>
+                    <p className="text-sm text-[#706f6c]">
+                        You're logged in as {/^[aeiou]/.test(role) ? 'an' : 'a'} {role}. The rest of the admin comes
+                        next.
+                    </p>
+                    <Link
+                        href="/admin/logout"
+                        method="post"
+                        as="button"
+                        className="rounded-sm border border-[#19140035] px-4 py-2 text-sm font-medium hover:border-[#1b1b18]"
+                    >
+                        Log out
+                    </Link>
+                </main>
+            </div>
+        </>
+    );
+}

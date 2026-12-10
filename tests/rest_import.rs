@@ -48,7 +48,7 @@ fn wordpress(with_export: bool) -> client::HttpFake {
                 { "id": 2, "name": "News", "slug": "news", "description": "", "parent": 0 },
             ]),
             "/wp/v2/users" => json!([{
-                "id": 1, "username": "ed", "name": "Ed", "email": "ed@acme.test",
+                "id": 1, "username": "ed", "name": "Ed", "email": "Ed@Acme.test",
                 "roles": ["editor"], "registered_date": "2026-01-01T00:00:00+00:00",
             }]),
             "/laravel-cms/v1/site" => json!({
@@ -68,15 +68,19 @@ fn wordpress(with_export: bool) -> client::HttpFake {
 
 #[derive(db::FromRow)]
 struct User {
+    email: String,
     password: String,
+    legacy_password: Option<String>,
     role: String,
 }
 
 async fn user() -> laravel::Result<User> {
-    Ok(db::query!("SELECT password, role FROM users WHERE id = 1")
-        .select_one_as()
-        .await?
-        .expect("the imported user"))
+    Ok(
+        db::query!("SELECT email, password, legacy_password, role FROM users WHERE id = 1")
+            .select_one_as()
+            .await?
+            .expect("the imported user"),
+    )
 }
 
 #[derive(db::FromRow)]
@@ -92,13 +96,20 @@ struct Seo {
 #[laravel::test(app = over_rest)]
 async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) -> laravel::Result<()> {
     let _wordpress = wordpress(true);
+    // Ed has logged in to the CMS before, so he has a Laravel hash.
+    db::table("users")
+        .insert(values! { id: 1, login: "ed", name: "Ed", email: "ed@acme.test", password: "$2y$10$laravel" })
+        .await?;
 
     app.command("wp:import")
         .await
         .assert_successful()
         .assert_output_contains("2 `wpcf7_contact_form` posts weren't imported");
 
-    assert_eq!(user().await?.password, "$wp$2y$10$exportedhash");
+    let user = user().await?;
+    assert_eq!(user.legacy_password.as_deref(), Some("$wp$2y$10$exportedhash"));
+    assert_eq!(user.password, "$2y$10$laravel");
+    assert_eq!(user.email, "ed@acme.test");
     // Terms are keyed by WordPress's term taxonomy ID, not its term ID.
     let terms: Vec<EntryTerm> = db::query!("SELECT term_id FROM entry_terms WHERE entry_id = 10")
         .select_as()
@@ -117,7 +128,8 @@ async fn without_the_plugin_users_keep_the_hash_they_already_have(app: Applicati
     let _wordpress = wordpress(false);
     db::table("users")
         .insert(values! {
-            id: 1, login: "ed", name: "Ed", email: "ed@acme.test", password: "$2y$10$alreadyupgraded",
+            id: 1, login: "ed", name: "Ed", email: "ed@acme.test", password: "",
+            legacy_password: "$wp$2y$10$fromanearlierimport",
         })
         .await?;
 
@@ -127,7 +139,7 @@ async fn without_the_plugin_users_keep_the_hash_they_already_have(app: Applicati
         .assert_output_contains("The Laravel CMS Export plugin isn't active");
 
     let user = user().await?;
-    assert_eq!(user.password, "$2y$10$alreadyupgraded");
+    assert_eq!(user.legacy_password.as_deref(), Some("$wp$2y$10$fromanearlierimport"));
     assert_eq!(user.role, "editor");
     Ok(())
 }

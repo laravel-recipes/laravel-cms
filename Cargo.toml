@@ -21,6 +21,10 @@ sha2 = "0.11"
 hex = "0.4"
 regex = "1"
 ammonia = "4"
+base64 = "0.22"
+hmac = "0.13"
+md-5 = "0.11"
+subtle = "2"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

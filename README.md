@@ -2,7 +2,7 @@
 
 A content management system on Laravel for Rust, built to take over WordPress sites without a big-bang rewrite. Its schema keeps WordPress's IDs and stores block content unchanged, so a site can be imported again and again while WordPress stays live, and a report lists what still needs porting. "Laravel CMS" is a placeholder name.
 
-So far it has the schema, the WordPress importer, and a public site that serves the imported content. There's no admin yet.
+So far it has the schema, the WordPress importer, a public site that serves the imported content, and admin login for imported users. The rest of the admin comes next.
 
 ## Import a WordPress site
 
@@ -46,7 +46,7 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 | `wp_terms` + `wp_term_taxonomy` (keyed by `term_taxonomy_id`) | `terms` |
 | `wp_term_relationships` | `entry_terms` |
 | `nav_menu` terms, `nav_menu_item` posts, `theme_mods_*` locations | `menus`, `menu_items` |
-| `wp_users`, `wp_capabilities` | `users`, keeping the password hash and the granted role |
+| `wp_users`, `wp_capabilities` | `users`, with the email lowercased, the WordPress hash in `legacy_password`, and the granted role |
 | `wp_comments` | `comments` |
 | selected `wp_options` | `settings` (JSON values) |
 | Yoast `_yoast_wpseo_*` meta | `entries.seo_*` |
@@ -83,6 +83,12 @@ That makes the public site cheap to cache at the edge:
 - Visitors' cookies don't bypass Cloud's edge cache, so logged-in users see the same public pages as everyone else.
 
 The site's public pages are plain server-rendered HTML, and the default templates use Inertia only in the admin. Laravel Cloud's edge cache ignores `Vary`, so an Inertia page's HTML and its JSON, which share one URL, would overwrite each other in the cache. If you want a more dynamic public UI, you can build it with Inertia, but those pages lose the edge cache.
+
+## Logging in
+
+Users log in at `/admin/login` with their email and the password they had in WordPress. The first login checks the password against the hash WordPress stored, the way WordPress does: its 6.8+ `$wp$` hashes, older phpass `$P$` hashes, plain bcrypt and pre-2.5 MD5 hashes. If it matches, the CMS saves a standard Laravel bcrypt hash in `password`, clears `legacy_password`, and from then on Laravel's own login checks the password. Imports never write to `password`, so a user who has logged in here keeps their password even though each import refreshes `legacy_password`; the WordPress hash only counts while `password` is empty. Password reset by email isn't built yet, so users whose hash the import couldn't read can't log in until it is.
+
+The admin runs in the `web` group with sessions and Inertia, so the edge cache passes it through. The public site stays outside that group.
 
 ## Moving off WordPress
 

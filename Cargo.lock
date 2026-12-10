@@ -2204,13 +2204,17 @@ name = "laravel-cms"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "base64 0.22.1",
  "hex",
+ "hmac",
  "laravel-rust",
+ "md-5",
  "mimalloc",
  "regex",
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "thiserror",
  "tokio",
  "tracing",

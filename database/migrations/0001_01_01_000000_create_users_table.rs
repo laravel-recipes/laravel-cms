@@ -8,7 +8,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("login").unique();
             table.string("name");
             table.string("email").unique();
-            // A WordPress hash (phpass or bcrypt) until the user next logs in.
+            // Empty for imported users until they first log in; see `legacy_password`.
             table.string("password");
             table.string("role").default("subscriber");
             table.remember_token();

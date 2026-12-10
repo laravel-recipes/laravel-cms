@@ -171,15 +171,25 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
     Ok(())
 }
 
-/// Users whose hash the reader couldn't see keep the one they have here, and new
-/// ones get none, so they set a password by email.
+/// WordPress hashes go in `legacy_password`, and `password` is left to the CMS, so a
+/// user who has logged in here keeps their Laravel hash. Users whose hash the reader
+/// couldn't see keep the legacy hash they have, and new ones get none, so they set a
+/// password by email.
 async fn import_users(users: &[User], report: &mut Report) -> laravel::Result<()> {
     report.imported.insert("users", users.len());
     let (with_hash, without_hash): (Vec<&User>, Vec<&User>) = users.iter().partition(|u| u.password.is_some());
     for (users, update) in [
         (
             with_hash,
-            &["login", "name", "email", "password", "role", "created_at", "updated_at"][..],
+            &[
+                "login",
+                "name",
+                "email",
+                "legacy_password",
+                "role",
+                "created_at",
+                "updated_at",
+            ][..],
         ),
         (
             without_hash,
@@ -190,10 +200,13 @@ async fn import_users(users: &[User], report: &mut Report) -> laravel::Result<()
             let rows: Vec<_> = chunk
                 .iter()
                 .map(|u| {
-                    let registered = datetime(&u.registered);
+                    // The user model needs a date, and old accounts can have WordPress's zero date.
+                    let registered = datetime(&u.registered).unwrap_or(Timestamp::UNIX_EPOCH);
                     values! {
-                        id: u.id, login: u.login.as_str(), name: u.name.as_str(), email: u.email.as_str(),
-                        password: u.password.as_deref().unwrap_or_default(), role: u.role.as_str(),
+                        id: u.id, login: u.login.as_str(), name: u.name.as_str(),
+                        // Users log in by email, and Postgres compares case-sensitively.
+                        email: u.email.to_lowercase(), password: "",
+                        legacy_password: u.password.as_deref(), role: u.role.as_str(),
                         created_at: registered, updated_at: registered,
                     }
                 })

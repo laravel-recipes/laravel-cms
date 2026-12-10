@@ -12,6 +12,9 @@ pub struct User {
     pub email: String,
     #[serde(skip)]
     pub password: PasswordHash,
+    /// The hash WordPress stored, until the user first logs in here.
+    #[serde(skip)]
+    pub legacy_password: Option<String>,
     pub role: String,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
