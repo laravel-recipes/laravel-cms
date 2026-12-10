@@ -68,6 +68,20 @@ While content moves over, the CMS is the site's front door and WordPress sits be
 
 Editors keep working in wp-admin. The scheduler re-imports every minute, so their changes, deletions included, reach the CMS's pages within a minute. When every page renders in the CMS, unset `WORDPRESS_URL` and turn WordPress off.
 
+## Deploy to Laravel Cloud
+
+The demo runs at https://wordpress.laravel.recipes, with WordPress behind it at https://wp-origin.laravel.recipes. Cloud detects the app as Laravel for Rust and fills in its build and start commands.
+
+| Setting | Value |
+| --- | --- |
+| Deploy command | `/var/www/bin/laravel-cms migrate --force` |
+| Database | its own database on any MySQL 8 or Postgres cluster |
+| Scheduler | On (imports from WordPress every minute) |
+| Variables | `APP_URL`, `WORDPRESS_URL`, `WORDPRESS_DATABASE_URL`, `CACHE_STORE=database`, `SESSION_DRIVER=database` |
+| Custom domain | Required, with path blocking off, so `/wp-admin`, `/wp-login.php` and `/wp-content` reach the app and through it WordPress |
+
+`WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`); the public one refuses users created for the cluster. Environment variable changes take effect on the next deploy, including for one-off commands.
+
 ## License
 
 MIT.
