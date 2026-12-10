@@ -80,7 +80,7 @@ The demo runs at https://wordpress.laravel.recipes, with WordPress behind it at 
 | Variables | `APP_URL`, `WORDPRESS_URL`, `WORDPRESS_DATABASE_URL`, `CACHE_STORE=database`, `SESSION_DRIVER=database` |
 | Custom domain | Required, with path blocking off, so `/wp-admin`, `/wp-login.php` and `/wp-content` reach the app and through it WordPress |
 
-`WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`); the public one refuses users created for the cluster. Environment variable changes take effect on the next deploy, including for one-off commands.
+`WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`): the public hostname refused the read-only users created for this demo, and the private one accepted them. Environment variable changes take effect on the next deploy, including for one-off commands.
 
 ## License
 
