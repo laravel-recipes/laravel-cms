@@ -54,7 +54,7 @@ fn respond(page: Page) -> Response {
         .with_status(page.status)
         .with_header("cache-control", PAGE_CACHE);
     if let Some(unrendered) = page.unrendered {
-        // Tells a strangler router this page still needs WordPress to render fully.
+        // Names what the page left out, for the parity check before cutover.
         response = response.with_header("x-cms-unrendered", unrendered);
     }
     response
