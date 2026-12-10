@@ -3,7 +3,10 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        {{ head() }}
+        <title>{{ head.title }}</title>
+        {% if head.description %}<meta name="description" content="{{ head.description }}">{% endif %}
+        {% if head.canonical %}<link rel="canonical" href="{{ head.canonical }}">{% endif %}
+        {% if head.noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
         <link rel="stylesheet" href="/site.css">
     </head>
     <body>

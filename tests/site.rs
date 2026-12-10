@@ -205,3 +205,84 @@ async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host_forwar
     });
     Ok(())
 }
+
+#[laravel::test]
+async fn public_pages_set_no_cookies_so_the_edge_can_cache_them(app: Application) -> laravel::Result<()> {
+    seed().await?;
+
+    for path in ["/", "/about/", "/nope/"] {
+        app.get(path)
+            .await
+            .assert_header_missing("set-cookie")
+            .assert_header("cache-control", "public, max-age=0, s-maxage=86400");
+    }
+    app.get("/about")
+        .await
+        .assert_status(301)
+        .assert_header_missing("set-cookie");
+    Ok(())
+}
+
+#[laravel::test]
+async fn pages_are_served_as_rendered_until_their_content_changes(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    app.command("pages:render")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Rendered 4 pages: 4 changed, 0 removed");
+
+    db::table("entries")
+        .filter(db::col("id").eq(5))
+        .update(values! { content: "<p>Plumbers since 1987.</p>" })
+        .await?;
+    app.get("/about/")
+        .await
+        .assert_see("Family plumbers.")
+        .assert_dont_see("since 1987");
+
+    app.command("pages:render")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Rendered 4 pages: 1 changed, 0 removed")
+        .assert_output_contains("changed /about/\n")
+        .assert_output_missing("changed /about/team/");
+    app.get("/about/").await.assert_see("Plumbers since 1987.");
+    Ok(())
+}
+
+fn on_cloud() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("CLOUD_API_TOKEN", "cloud-token"),
+            ("CLOUD_ENVIRONMENT_ID", "env-1"),
+            ("CLOUD_API_URL", "https://cloud.test/api"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = on_cloud)]
+async fn changed_pages_are_purged_from_the_edge_until_a_purge_succeeds(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    // Laravel Cloud refuses the first purge, which is the front page's.
+    let cloud = client::fake().with("cloud.test/*", client::sequence().push(500).when_empty(200));
+    let purged = |field: &'static str, path: &'static str| {
+        move |request: &Request| {
+            request.url() == "https://cloud.test/api/environments/env-1/purge-edge-cache"
+                && request.has_header("authorization", "Bearer cloud-token")
+                && request.data()[field] == path
+        }
+    };
+
+    app.command("pages:render").await.assert_successful();
+    cloud.assert_sent_count(4);
+    cloud.assert_sent(purged("path", "/"));
+    // A prefix also clears the page's query-string copies.
+    cloud.assert_sent(purged("prefix", "/about/"));
+
+    // Nothing changed, so only the refused purge is sent again.
+    app.command("pages:render").await.assert_successful();
+    cloud.assert_sent_count(5);
+    app.command("pages:render").await.assert_successful();
+    cloud.assert_sent_count(5);
+    Ok(())
+}

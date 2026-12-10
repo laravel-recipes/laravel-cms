@@ -20,7 +20,8 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_routing(|routing, _| {
             routing
-                .web(routes::web::routes)
+                // The public site runs outside the `web` group, so it sets no cookies.
+                .routes(routes::site::routes)
                 .api(routes::api::routes)
                 .channels(routes::channels::routes)
                 .health("/up");

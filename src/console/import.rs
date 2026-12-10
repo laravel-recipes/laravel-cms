@@ -1,6 +1,7 @@
 use laravel::console::{Console, command};
 use laravel::db::{self, values};
 
+use crate::content::pages;
 use crate::wordpress::import;
 
 /// Import a WordPress site's content from the `wordpress` connection. Safe to run
@@ -79,6 +80,9 @@ pub async fn wp_import(
     list("Notes:", report.notes.clone(), console);
     console.line(format!("Full report: {file}"));
 
+    // Editors publish in WordPress, so each import is when pages change.
+    let refresh = pages::refresh().await?;
+    super::pages::report(&refresh, console);
     Ok(())
 }
 

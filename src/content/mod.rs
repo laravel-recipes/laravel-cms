@@ -1,5 +1,6 @@
 //! The public site's content: entries, the site's settings and its menu.
 
+pub mod pages;
 pub mod render;
 
 use std::collections::HashMap;
@@ -46,6 +47,17 @@ impl Entry {
              FROM entries WHERE id = {id} AND status = 'publish'"
         )
         .select_one_as()
+        .await
+    }
+
+    /// Every entry that answers on a public URL.
+    pub async fn public() -> laravel::Result<Vec<Self>> {
+        db::query!(
+            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, published_at
+             FROM entries WHERE status = 'publish' AND path IS NOT NULL ORDER BY id"
+        )
+        .select_as()
         .await
     }
 

@@ -1,5 +1,6 @@
 mod import;
 mod inspire;
+mod pages;
 
 use laravel::schedule::{self, Schedule};
 

@@ -58,6 +58,19 @@ Block content renders from its saved HTML, with the block comments removed. Word
 
 Images load from the WordPress site's `wp-content/uploads`, so WordPress has to keep serving them until the files move.
 
+## Pages are rendered when content changes
+
+Public pages are rendered when content changes, not when someone visits. After each import, `wp:import` renders every public URL and stores the HTML in the `pages` table, and requests serve that stored HTML. `cargo run -- pages:render` does the same on demand; run it after a deploy that changes templates. A render only replaces the pages whose HTML changed and lists them.
+
+That makes the public site cheap to cache at the edge:
+
+- Public routes run outside the `web` middleware group, so their responses set no session or CSRF cookies. Laravel Cloud's edge cache never keeps a response that sets a cookie.
+- Pages and 404s are sent with `Cache-Control: public, max-age=0, s-maxage=86400`, and redirects with `s-maxage=300`, since Redirection's rules can change without a render.
+- With `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` set, each render asks Laravel Cloud to purge the pages that changed or disappeared. It purges a page by prefix, because a purge by path leaves copies such as `/about/?utm_source=news` cached, and purges `/` by path so the home page doesn't clear the whole site. A purge Cloud refuses is retried on the next render, and more than 50 at once purge everything in one call.
+- Visitors' cookies don't bypass Cloud's edge cache, so logged-in users see the same public pages as everyone else.
+
+The site's public pages are plain server-rendered HTML, and the default templates use Inertia only in the admin. Laravel Cloud's edge cache ignores `Vary`, so an Inertia page's HTML and its JSON, which share one URL, would overwrite each other in the cache. If you want a more dynamic public UI, you can build it with Inertia, but those pages lose the edge cache.
+
 ## In front of a live WordPress site
 
 While content moves over, the CMS is the site's front door and WordPress sits behind it, wherever it already runs. Set `WORDPRESS_URL` to where WordPress answers, such as `http://127.0.0.1:8000`, and keep WordPress's site URL (`home` and `siteurl`) set to the CMS's public address.
@@ -74,10 +87,10 @@ The demo runs at https://wordpress.laravel.recipes, with WordPress behind it at 
 
 | Setting | Value |
 | --- | --- |
-| Deploy command | `/var/www/bin/laravel-cms migrate --force` |
+| Deploy command | `/var/www/bin/laravel-cms migrate --force && /var/www/bin/laravel-cms pages:render` |
 | Database | its own database on any MySQL 8 or Postgres cluster |
 | Scheduler | On (imports from WordPress every minute) |
-| Variables | `APP_URL`, `WORDPRESS_URL`, `WORDPRESS_DATABASE_URL`, `CACHE_STORE=database`, `SESSION_DRIVER=database` |
+| Variables | `APP_URL`, `WORDPRESS_URL`, `WORDPRESS_DATABASE_URL`, `CACHE_STORE=database`, `SESSION_DRIVER=database`, and for purging, `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` |
 | Custom domain | Required, with path blocking off, so `/wp-admin`, `/wp-login.php` and `/wp-content` reach the app and through it WordPress |
 
 `WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`): the public hostname refused the read-only users created for this demo, and the private one accepted them. Environment variable changes take effect on the next deploy, including for one-off commands.
