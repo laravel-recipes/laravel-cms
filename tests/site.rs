@@ -1,4 +1,5 @@
 use laravel::db::{self, values};
+use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -111,5 +112,94 @@ async fn pages_name_the_shortcodes_they_cannot_render(app: Application) -> larav
         .assert_header("x-cms-unrendered", "shortcode contact-form-7")
         .assert_see("Write to us.")
         .assert_dont_see("[contact-form-7 id");
+    Ok(())
+}
+
+fn behind_wordpress() -> Application {
+    app::testing::configure()
+        .with_env("WORDPRESS_URL", "http://wordpress.test")
+        .create()
+}
+
+/// A WordPress that answers with what it was asked for.
+fn wordpress() -> client::HttpFake {
+    client::fake().with("wordpress.test/*", |request: &Request| {
+        client::response().header("x-wordpress", "yes").body(format!(
+            "wordpress {} {}",
+            request.method(),
+            request.url()
+        ))
+    })
+}
+
+#[laravel::test(app = behind_wordpress)]
+async fn the_cms_answers_the_pages_it_can_render_fully(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    let wordpress = wordpress();
+
+    app.get("/about/")
+        .await
+        .assert_ok()
+        .assert_header("x-served-by", "cms")
+        .assert_see("Family plumbers.");
+    app.get("/about/?utm_source=news")
+        .await
+        .assert_header("x-served-by", "cms");
+    app.get("/about-us")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/about/");
+    wordpress.assert_nothing_sent();
+    Ok(())
+}
+
+#[laravel::test(app = behind_wordpress)]
+async fn wordpress_answers_everything_else_on_the_url_the_visitor_sent(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    let _wordpress = wordpress();
+
+    // Pages the CMS flags or doesn't have, with WordPress's trailing slash kept.
+    app.get("/contact/")
+        .await
+        .assert_ok()
+        .assert_header("x-served-by", "wordpress")
+        .assert_see("wordpress GET http://wordpress.test/contact/");
+    app.get("/draft/")
+        .await
+        .assert_see("wordpress GET http://wordpress.test/draft/");
+    app.get("/category/news/")
+        .await
+        .assert_see("wordpress GET http://wordpress.test/category/news/");
+    // WordPress's own paths and queries never reach the CMS.
+    app.get("/?s=boiler")
+        .await
+        .assert_see("wordpress GET http://wordpress.test/?s=boiler");
+    app.get("/wp-admin/")
+        .await
+        .assert_see("wordpress GET http://wordpress.test/wp-admin/");
+    Ok(())
+}
+
+#[laravel::test(app = behind_wordpress)]
+async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    let wordpress = client::fake().with(
+        "wordpress.test/*",
+        client::response()
+            .status(302)
+            .header("location", "https://acme.test/wp-admin/"),
+    );
+
+    app.post("/wp-login.php")
+        .header("host", "acme.test")
+        .form(json!({ "log": "ed", "pwd": "secret" }))
+        .await
+        .assert_status(302)
+        .assert_redirect_to("https://acme.test/wp-admin/");
+    wordpress.assert_sent(|request| {
+        request.method() == "POST"
+            && request.has_header("host", "acme.test")
+            && String::from_utf8_lossy(request.body()).contains("log=ed")
+    });
     Ok(())
 }

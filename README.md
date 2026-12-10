@@ -58,9 +58,15 @@ Block content renders from its saved HTML, with the block comments removed. Word
 
 Images load from the WordPress site's `wp-content/uploads`, so WordPress has to keep serving them until the files move.
 
-## Behind the WordPress strangler
+## In front of a live WordPress site
 
-[wordpress-go-strangler](https://github.com/laravel-recipes/wordpress-go-strangler) puts this CMS in front of the live WordPress site when its `CMS_URL` points here. The Go app asks the CMS for each plain page view and serves WordPress instead when the CMS answers 404 or 5xx, sets `X-Cms-Unrendered`, or doesn't answer. Outside Laravel Cloud the CMS trusts forwarded headers from loopback, so its canonical links use the visitor's scheme and host.
+While content moves over, the CMS is the site's front door and WordPress sits behind it, wherever it already runs. Set `WORDPRESS_URL` to where WordPress answers, such as `http://127.0.0.1:8000`, and keep WordPress's site URL (`home` and `siteurl`) set to the CMS's public address.
+
+- The CMS answers plain page views (`GET` or `HEAD`, outside `/wp-*` and `.php` files) for the entries it can render fully. Query parameters such as `utm_source` don't change that; WordPress's own, such as `s` or `preview`, do.
+- WordPress gets everything else as the visitor sent it: wp-admin, login, uploads, form posts, searches, feeds and archives, and any page the CMS answers with a 404, a server error or `X-Cms-Unrendered`. The proxy keeps the visitor's `Host` header and trailing slash, and doesn't follow redirects, or WordPress would redirect to itself.
+- WordPress's responses, cookies included, pass back unchanged. `X-Served-By` says which side answered: `cms` or `wordpress`.
+
+Editors keep working in wp-admin. The scheduler re-imports every minute, so their changes, deletions included, reach the CMS's pages within a minute. When every page renders in the CMS, unset `WORDPRESS_URL` and turn WordPress off.
 
 ## License
 

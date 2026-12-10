@@ -24,6 +24,7 @@ pub fn configure() -> ApplicationBuilder {
             ("SESSION_DRIVER", "memory"),
             ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
+            ("WORDPRESS_URL", ""),
         ])
         .refresh_database()
 }
