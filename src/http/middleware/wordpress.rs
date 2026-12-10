@@ -123,7 +123,9 @@ fn sent<'a>(uri: &'a http::Uri, extensions: &'a http::Extensions) -> &'a http::U
 }
 
 /// Sends the request to WordPress as the visitor sent it and returns its answer as
-/// it is. The Host stays the visitor's, or WordPress would redirect to itself.
+/// it is. WordPress gets its own host in `Host`, which hosts such as Laravel
+/// Cloud route by, and the visitor's in `X-Forwarded-Host`, which WordPress has
+/// to take as its host or it redirects to itself.
 async fn proxy(client: &Client, base: &str, request: http::Request<Body>) -> laravel::Result<Response> {
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, 64 << 20)
@@ -136,7 +138,8 @@ async fn proxy(client: &Client, base: &str, request: http::Request<Body>) -> lar
     let mut forwarded = client.request(parts.method.clone(), format!("{base}{path}"));
     for (name, value) in &parts.headers {
         let Ok(value) = value.to_str() else { continue };
-        if !HOP_BY_HOP.contains(&name.as_str()) && name != "content-type" && name != "content-length" {
+        if !HOP_BY_HOP.contains(&name.as_str()) && !["host", "content-type", "content-length"].contains(&name.as_str())
+        {
             forwarded = forwarded.header(name.as_str(), value);
         }
     }

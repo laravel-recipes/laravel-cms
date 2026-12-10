@@ -181,7 +181,9 @@ async fn wordpress_answers_everything_else_on_the_url_the_visitor_sent(app: Appl
 }
 
 #[laravel::test(app = behind_wordpress)]
-async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host(app: Application) -> laravel::Result<()> {
+async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host_forwarded(
+    app: Application,
+) -> laravel::Result<()> {
     seed().await?;
     let wordpress = client::fake().with(
         "wordpress.test/*",
@@ -198,7 +200,7 @@ async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host(app: A
         .assert_redirect_to("https://acme.test/wp-admin/");
     wordpress.assert_sent(|request| {
         request.method() == "POST"
-            && request.has_header("host", "acme.test")
+            && request.has_header("x-forwarded-host", "acme.test")
             && String::from_utf8_lossy(request.body()).contains("log=ed")
     });
     Ok(())
