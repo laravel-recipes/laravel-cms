@@ -21,7 +21,7 @@ cargo run -- migrate
 cargo run -- wp:import            # --prefix wp_ for another table prefix
 ```
 
-Each run upserts by WordPress ID, prints a summary, stores the full report in the `imports` table, and writes it to `storage/app/imports/<timestamp>.json`. Running it twice leaves the same rows. Rows deleted in WordPress aren't deleted here.
+Each run upserts by WordPress ID, prints a summary, stores the full report in the `imports` table, and writes it to `storage/app/imports/<timestamp>.json`. Running it twice leaves the same rows. Entries, media, menu items and redirects that WordPress no longer has are deleted here too, so a page deleted in WordPress stops being served. The scheduler (`cargo run -- schedule:work`) runs the import every minute.
 
 ## What maps where
 
@@ -57,6 +57,10 @@ The report is the porting worklist: content types without a template, unknown ta
 Block content renders from its saved HTML, with the block comments removed. WordPress's `caption` and `gallery` shortcodes have renderers. A page using a shortcode or dynamic block without one still renders, without that piece, and its response names what's missing in an `X-Cms-Unrendered` header, such as `shortcode contact-form-7`. A strangler router can keep those pages on WordPress until a port exists.
 
 Images load from the WordPress site's `wp-content/uploads`, so WordPress has to keep serving them until the files move.
+
+## Behind the WordPress strangler
+
+[wordpress-go-strangler](https://github.com/laravel-recipes/wordpress-go-strangler) puts this CMS in front of the live WordPress site when its `CMS_URL` points here. The Go app asks the CMS for each plain page view and serves WordPress instead when the CMS answers 404 or 5xx, sets `X-Cms-Unrendered`, or doesn't answer. Outside Laravel Cloud the CMS trusts forwarded headers from loopback, so its canonical links use the visitor's scheme and host.
 
 ## License
 

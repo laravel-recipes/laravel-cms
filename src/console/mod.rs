@@ -6,4 +6,6 @@ use laravel::schedule::{self, Schedule};
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    // Keeps the CMS's copy current while editors still work in WordPress.
+    schedule.command("wp:import").every_minute().without_overlapping();
 }

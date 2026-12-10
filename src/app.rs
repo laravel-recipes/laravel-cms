@@ -22,6 +22,12 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Behind the WordPress strangler, the Go app calls the CMS over
+            // loopback with the visitor's scheme. Laravel Cloud trusts its
+            // own proxy unless proxies are listed, so list none there.
+            if std::env::var_os("LARAVEL_CLOUD").is_none() {
+                middleware.trust_proxies(["127.0.0.0/8", "::1"]);
+            }
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);

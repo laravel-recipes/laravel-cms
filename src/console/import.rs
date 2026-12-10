@@ -67,6 +67,15 @@ pub async fn wp_import(
             .collect(),
         console,
     );
+    list(
+        "Removed because WordPress no longer has them:",
+        report
+            .removed
+            .iter()
+            .map(|(what, count)| format!("{what}: {count}"))
+            .collect(),
+        console,
+    );
     list("Notes:", report.notes.clone(), console);
     console.line(format!("Full report: {file}"));
 

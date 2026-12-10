@@ -29,6 +29,8 @@ pub struct Report {
     pub shortcodes: BTreeMap<String, Usage>,
     pub plugins: Vec<PluginStatus>,
     pub notes: Vec<String>,
+    /// Rows deleted here because WordPress no longer has them.
+    pub removed: BTreeMap<&'static str, usize>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -163,8 +165,23 @@ pub async fn run(prefix: &str) -> laravel::Result<Report> {
     import_terms(&source, &entry_ids, &mut report).await?;
     import_menus(&source, &menu_items, &meta_of, &options, &mut report).await?;
     import_comments(&source, &entry_ids, &mut report).await?;
-    import_redirects(&source, &mut report).await?;
+    let redirect_ids = import_redirects(&source, &mut report).await?;
     report_plugins(&options, &mut report);
+
+    // While WordPress is live it owns the content, so a page deleted there
+    // must stop being served here too.
+    let attachment_ids = attachments.iter().map(|p| p.id).collect();
+    let menu_item_ids = menu_items
+        .iter()
+        .filter(|p| p.post_status == "publish")
+        .map(|p| p.id)
+        .collect();
+    prune("entries", &entry_ids, &mut report).await?;
+    prune("media", &attachment_ids, &mut report).await?;
+    prune("menu_items", &menu_item_ids, &mut report).await?;
+    if let Some(ids) = redirect_ids {
+        prune("redirects", &ids, &mut report).await?;
+    }
 
     let old_slugs = posts
         .iter()
@@ -789,9 +806,9 @@ async fn import_comments(source: &Source, entry_ids: &BTreeSet<i64>, report: &mu
 
 /// Redirects from the Redirection plugin, when it's installed. Only plain
 /// URL-to-URL redirects map; the rest are listed in the report.
-async fn import_redirects(source: &Source, report: &mut Report) -> laravel::Result<()> {
+async fn import_redirects(source: &Source, report: &mut Report) -> laravel::Result<Option<BTreeSet<i64>>> {
     if !source.has_table("redirection_items").await? {
-        return Ok(());
+        return Ok(None);
     }
     let sql = format!(
         "SELECT CAST(id AS SIGNED), CAST(url AS CHAR), CAST(COALESCE(action_data, '') AS CHAR), CAST(action_code AS SIGNED),
@@ -822,12 +839,17 @@ async fn import_redirects(source: &Source, report: &mut Report) -> laravel::Resu
         ));
     }
     report.imported.insert("redirects", rows.len());
+    let ids = items
+        .iter()
+        .filter(|(_, _, _, _, action, matching, ..)| action == "url" && matching == "url")
+        .map(|item| item.0)
+        .collect();
     for chunk in chunked(rows) {
         db::table("redirects")
             .upsert(chunk, ["id"], ["source", "target", "status_code", "regex", "enabled"])
             .await?;
     }
-    Ok(())
+    Ok(Some(ids))
 }
 
 fn report_plugins(options: &HashMap<String, String>, report: &mut Report) {
@@ -849,6 +871,30 @@ fn report_plugins(options: &HashMap<String, String>, report: &mut Report) {
             .unwrap_or("not ported");
         report.plugins.push(PluginStatus { plugin: slug, status });
     }
+}
+
+#[derive(db::FromRow)]
+struct Id {
+    id: i64,
+}
+
+/// Deletes the rows of `table` whose WordPress IDs aren't in `kept`.
+async fn prune(table: &'static str, kept: &BTreeSet<i64>, report: &mut Report) -> laravel::Result<()> {
+    let stale: Vec<i64> = db::table(table)
+        .select(["id"])
+        .get::<Id>()
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .filter(|id| !kept.contains(id))
+        .collect();
+    for id in &stale {
+        db::table(table).filter(db::col("id").eq(*id)).delete().await?;
+    }
+    if !stale.is_empty() {
+        report.removed.insert(table, stale.len());
+    }
+    Ok(())
 }
 
 /// A WordPress DATETIME, which its `_gmt` columns hold in UTC, or None for its zero date.
