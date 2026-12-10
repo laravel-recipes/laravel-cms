@@ -1,0 +1,95 @@
+<?php
+/**
+ * Plugin Name:       Laravel CMS Export
+ * Description:       Lets Laravel CMS import what WordPress's REST API hides: password hashes, term IDs, all post meta and a few settings. Read-only, and only for administrators.
+ * Version:           0.1.0
+ * Requires at least: 5.6
+ * Requires PHP:      7.4
+ * License:           MIT
+ * License URI:       https://opensource.org/licenses/MIT
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+add_action( 'rest_api_init', function () {
+	$admin_only = function () {
+		return current_user_can( 'manage_options' );
+	};
+
+	// Users' password hashes, term IDs as WordPress's relationships use them, and
+	// the settings the REST API leaves out.
+	register_rest_route( 'laravel-cms/v1', '/site', array(
+		'methods'             => 'GET',
+		'permission_callback' => $admin_only,
+		'callback'            => function () {
+			global $wpdb;
+
+			$users = $wpdb->get_results( "SELECT ID AS id, user_pass AS password FROM {$wpdb->users} ORDER BY ID", ARRAY_A );
+			$terms = $wpdb->get_results( "SELECT term_id, taxonomy, term_taxonomy_id FROM {$wpdb->term_taxonomy}", ARRAY_A );
+
+			$options = array();
+			foreach ( array( 'permalink_structure', 'category_base', 'tag_base', 'blog_public', 'gmt_offset', 'WPLANG' ) as $name ) {
+				$value = get_option( $name );
+				if ( false !== $value ) {
+					$options[ $name ] = (string) $value;
+				}
+			}
+
+			// Plugins' types the REST API doesn't show, such as Contact Form 7's
+			// forms, with how many posts each has, so the import report can list them.
+			$hidden_types = array();
+			foreach ( get_post_types( array( 'show_in_rest' => false, '_builtin' => false ), 'names' ) as $type ) {
+				$count = (int) $wpdb->get_var( $wpdb->prepare(
+					"SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = %s AND post_status <> 'auto-draft'",
+					$type
+				) );
+				if ( $count > 0 ) {
+					$hidden_types[ $type ] = $count;
+				}
+			}
+
+			return array(
+				'users'   => array_map( function ( $user ) {
+					return array( 'id' => (int) $user['id'], 'password' => $user['password'] );
+				}, $users ),
+				'terms'   => array_map( function ( $term ) {
+					return array(
+						'term_id'          => (int) $term['term_id'],
+						'taxonomy'         => $term['taxonomy'],
+						'term_taxonomy_id' => (int) $term['term_taxonomy_id'],
+					);
+				}, $terms ),
+				'options'      => $options,
+				'hidden_types' => (object) $hidden_types,
+			);
+		},
+	) );
+
+	// Every post's meta as stored, a page at a time in `meta_id` order. `next` is
+	// the `after` value for the following page, or null after the last one.
+	register_rest_route( 'laravel-cms/v1', '/meta', array(
+		'methods'             => 'GET',
+		'permission_callback' => $admin_only,
+		'args'                => array(
+			'after' => array( 'type' => 'integer', 'default' => 0, 'minimum' => 0 ),
+		),
+		'callback'            => function ( WP_REST_Request $request ) {
+			global $wpdb;
+			$limit = 2000;
+
+			$rows = $wpdb->get_results( $wpdb->prepare(
+				"SELECT meta_id, post_id, meta_key, meta_value FROM {$wpdb->postmeta}
+				 WHERE meta_id > %d AND meta_key IS NOT NULL ORDER BY meta_id LIMIT %d",
+				$request['after'],
+				$limit
+			), ARRAY_A );
+
+			return array(
+				'meta' => array_map( function ( $row ) {
+					return array( (int) $row['post_id'], $row['meta_key'], (string) $row['meta_value'] );
+				}, $rows ),
+				'next' => count( $rows ) === $limit ? (int) end( $rows )['meta_id'] : null,
+			);
+		},
+	) );
+} );

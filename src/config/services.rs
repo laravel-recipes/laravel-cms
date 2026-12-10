@@ -6,6 +6,21 @@ pub struct Sentry {
     pub dsn: Option<String>,
 }
 
+/// The WordPress site being imported over its REST API. When all three are set,
+/// `wp:import` reads the site over HTTP instead of from its database.
+#[derive(Debug, Clone, Section)]
+pub struct WordPress {
+    /// The site's address, such as `https://example.com`.
+    #[env("WORDPRESS_URL")]
+    pub url: Option<String>,
+    /// An administrator's username.
+    #[env("WORDPRESS_USERNAME")]
+    pub username: Option<String>,
+    /// An Application Password for that administrator, from their profile in wp-admin.
+    #[env("WORDPRESS_APP_PASSWORD")]
+    pub app_password: Option<String>,
+}
+
 /// Laravel Cloud's API, for purging edge-cached pages when they change. Without
 /// both values, changed pages stay cached until their cache lifetime ends.
 #[derive(Debug, Clone, Section)]

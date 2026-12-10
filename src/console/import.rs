@@ -1,20 +1,28 @@
 use laravel::console::{Console, command};
 use laravel::db::{self, values};
 
+use crate::config::services::WordPress;
 use crate::content::pages;
-use crate::wordpress::import;
+use crate::wordpress::{database, import, rest};
 
-/// Import a WordPress site's content from the `wordpress` connection. Safe to run
-/// again: records keep their WordPress IDs and are updated in place.
+/// Import a WordPress site's content, over its REST API when `WORDPRESS_URL`,
+/// `WORDPRESS_USERNAME` and `WORDPRESS_APP_PASSWORD` are set, otherwise from the
+/// `wordpress` database connection. Safe to run again: records keep their
+/// WordPress IDs and are updated in place.
 #[command("wp:import")]
 pub async fn wp_import(
-    /// The WordPress site's table prefix.
+    /// The WordPress site's table prefix, when reading its database.
     #[arg(long, default_value = "wp_")]
     prefix: String,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let started = laravel::now();
-    let report = import::run(&prefix).await?;
+    let wordpress = laravel::config().section::<WordPress>().clone();
+    let snapshot = match (&wordpress.url, &wordpress.username, &wordpress.app_password) {
+        (Some(url), Some(username), Some(password)) if !url.is_empty() => rest::read(url, username, password).await?,
+        _ => database::read(&prefix).await?,
+    };
+    let report = import::run(snapshot).await?;
     let json = serde_json::to_string_pretty(&report).map_err(|e| laravel::Error::msg(e.to_string()))?;
 
     db::table("imports")

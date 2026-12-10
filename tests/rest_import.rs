@@ -1,0 +1,133 @@
+use laravel::db::{self, values};
+use laravel::http::client::{self, Request};
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+
+fn over_rest() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("WORDPRESS_URL", "https://wp.test"),
+            ("WORDPRESS_USERNAME", "admin"),
+            ("WORDPRESS_APP_PASSWORD", "app password"),
+        ])
+        .create()
+}
+
+/// A WordPress with one category-tagged post and one user, optionally running the
+/// Laravel CMS Export plugin. Its category has term ID 2 but term taxonomy ID 7,
+/// as on any site where WordPress's two IDs have drifted apart.
+fn wordpress(with_export: bool) -> client::HttpFake {
+    client::fake().with("wp.test/*", move |request: &Request| {
+        let url = request.url();
+        let path = url.split("/wp-json").nth(1).unwrap_or_default();
+        let path = path.split('?').next().unwrap_or_default();
+        let mut namespaces = vec!["wp/v2"];
+        if with_export {
+            namespaces.push("laravel-cms/v1");
+        }
+        let body: Value = match path {
+            "/" => json!({
+                "url": "https://wp.test", "home": "https://wp.test", "namespaces": namespaces,
+                "authentication": { "application-passwords": { "endpoints": {} } },
+            }),
+            "/wp/v2/settings" => json!({ "title": "Acme", "show_on_front": "posts" }),
+            "/wp/v2/types" => json!({
+                "post": { "rest_namespace": "wp/v2", "rest_base": "posts", "taxonomies": ["category"] },
+            }),
+            "/wp/v2/taxonomies" => json!({
+                "category": { "rest_namespace": "wp/v2", "rest_base": "categories" },
+            }),
+            "/wp/v2/posts" => json!([{
+                "id": 10, "slug": "hello", "status": "publish", "parent": 0, "author": 1, "menu_order": 0,
+                "title": { "raw": "Hello" }, "content": { "raw": "<p>Hi.</p>" }, "excerpt": { "raw": "" },
+                "date_gmt": "2026-12-01T09:00:00", "modified_gmt": "2026-12-01T09:00:00",
+                "categories": [2], "meta": {}, "featured_media": 0, "template": "",
+                "permalink_template": "https://wp.test/%postname%/",
+            }]),
+            "/wp/v2/categories" => json!([
+                { "id": 2, "name": "News", "slug": "news", "description": "", "parent": 0 },
+            ]),
+            "/wp/v2/users" => json!([{
+                "id": 1, "username": "ed", "name": "Ed", "email": "ed@acme.test",
+                "roles": ["editor"], "registered_date": "2026-01-01T00:00:00+00:00",
+            }]),
+            "/laravel-cms/v1/site" => json!({
+                "users": [{ "id": 1, "password": "$wp$2y$10$exportedhash" }],
+                "terms": [{ "term_id": 2, "taxonomy": "category", "term_taxonomy_id": 7 }],
+                "options": { "permalink_structure": "/%postname%/" },
+                "hidden_types": { "wpcf7_contact_form": 2 },
+            }),
+            "/laravel-cms/v1/meta" => json!({
+                "meta": [[10, "_yoast_wpseo_title", "Hello from Yoast"]], "next": null,
+            }),
+            _ => json!([]),
+        };
+        body
+    })
+}
+
+#[derive(db::FromRow)]
+struct User {
+    password: String,
+    role: String,
+}
+
+async fn user() -> laravel::Result<User> {
+    Ok(db::query!("SELECT password, role FROM users WHERE id = 1")
+        .select_one_as()
+        .await?
+        .expect("the imported user"))
+}
+
+#[derive(db::FromRow)]
+struct EntryTerm {
+    term_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct Seo {
+    seo_title: Option<String>,
+}
+
+#[laravel::test(app = over_rest)]
+async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) -> laravel::Result<()> {
+    let _wordpress = wordpress(true);
+
+    app.command("wp:import")
+        .await
+        .assert_successful()
+        .assert_output_contains("2 `wpcf7_contact_form` posts weren't imported");
+
+    assert_eq!(user().await?.password, "$wp$2y$10$exportedhash");
+    // Terms are keyed by WordPress's term taxonomy ID, not its term ID.
+    let terms: Vec<EntryTerm> = db::query!("SELECT term_id FROM entry_terms WHERE entry_id = 10")
+        .select_as()
+        .await?;
+    assert_eq!(terms.iter().map(|t| t.term_id).collect::<Vec<_>>(), [7]);
+    let seo: Option<Seo> = db::query!("SELECT seo_title FROM entries WHERE id = 10")
+        .select_one_as()
+        .await?;
+    assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
+    app.get("/hello/").await.assert_ok().assert_see("Hi.");
+    Ok(())
+}
+
+#[laravel::test(app = over_rest)]
+async fn without_the_plugin_users_keep_the_hash_they_already_have(app: Application) -> laravel::Result<()> {
+    let _wordpress = wordpress(false);
+    db::table("users")
+        .insert(values! {
+            id: 1, login: "ed", name: "Ed", email: "ed@acme.test", password: "$2y$10$alreadyupgraded",
+        })
+        .await?;
+
+    app.command("wp:import")
+        .await
+        .assert_successful()
+        .assert_output_contains("The Laravel CMS Export plugin isn't active");
+
+    let user = user().await?;
+    assert_eq!(user.password, "$2y$10$alreadyupgraded");
+    assert_eq!(user.role, "editor");
+    Ok(())
+}

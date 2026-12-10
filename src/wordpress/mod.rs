@@ -1,5 +1,9 @@
-//! Reading WordPress sites: their stored formats and the importer.
+//! Reading WordPress sites: their stored formats, the two ways to read a site,
+//! and the importer.
 
+pub mod database;
 pub mod import;
+pub mod rest;
 pub mod scan;
+pub mod snapshot;
 pub mod unserialize;

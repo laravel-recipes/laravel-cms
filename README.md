@@ -6,20 +6,33 @@ So far it has the schema, the WordPress importer, and a public site that serves 
 
 ## Import a WordPress site
 
-The importer reads the WordPress database directly and writes into the CMS's own database. Set both in `.env`:
+The importer reads a WordPress site over its REST API, signed in as an administrator with an [Application Password](https://make.wordpress.org/core/2020/11/05/application-passwords-integration-guide/) (Users → Profile → Application Passwords), so it needs no access to the site's server or database. Set the site and the CMS's own database in `.env`:
 
 ```sh
-DB_CONNECTION=mysql
-DATABASE_URL=mysql://user:pass@127.0.0.1:3306/cms
-WORDPRESS_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/wordpress
+DATABASE_URL=postgres://postgres@127.0.0.1/laravel
+WORDPRESS_URL=https://example.com
+WORDPRESS_USERNAME=admin
+WORDPRESS_APP_PASSWORD="abcd efgh ijkl mnop qrst uvwx"
 ```
-
-Use `mariadb` as the driver and scheme when either database is MariaDB: the framework's MySQL upsert uses MySQL 8's `AS excluded` syntax, which MariaDB rejects.
 
 ```sh
 cargo run -- migrate
-cargo run -- wp:import            # --prefix wp_ for another table prefix
+cargo run -- wp:import
 ```
+
+Security plugins such as Wordfence turn Application Passwords off by default; the import stops and says so until an administrator turns them back on.
+
+The REST API hides some things the CMS needs. Install the companion plugin in [`wordpress-plugin/laravel-cms-export`](wordpress-plugin/laravel-cms-export) to get them: users' password hashes, so people keep their passwords; every post's meta, including SEO plugins' titles and descriptions; term IDs as WordPress links them; and a few settings. It only reads, and only answers administrators. Without it the import still runs, keeps any hashes the CMS already has, imports only the meta and ACF fields the REST API shows, and says what it left out in the report. Post types the REST API doesn't show, such as Contact Form 7's forms, aren't imported either way; with the plugin, the report lists them.
+
+### Or read the database
+
+When you can reach WordPress's database, the importer can read it instead, which needs no plugin. Leave the `WORDPRESS_URL` settings empty and set:
+
+```sh
+WORDPRESS_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/wordpress
+```
+
+Use `mariadb` as the driver and scheme when either database is MariaDB: the framework's MySQL upsert uses MySQL 8's `AS excluded` syntax, which MariaDB rejects. Pass `--prefix` to `wp:import` when the tables don't start with `wp_`.
 
 Each run upserts by WordPress ID, prints a summary, stores the full report in the `imports` table, and writes it to `storage/app/imports/<timestamp>.json`. Running it twice leaves the same rows. Entries, media, menu items and redirects that WordPress no longer has are deleted here too, so a page deleted in WordPress stops being served. The scheduler (`cargo run -- schedule:work`) runs the import every minute.
 
@@ -84,7 +97,7 @@ The demo runs at https://wordpress.laravel.recipes. Its WordPress, where editors
 | Deploy command | `/var/www/bin/laravel-cms migrate --force && /var/www/bin/laravel-cms pages:render` |
 | Database | its own database on any MySQL 8 or Postgres cluster |
 | Scheduler | On (imports from WordPress every minute) |
-| Variables | `APP_URL`, `WORDPRESS_DATABASE_URL`, `CACHE_STORE=database`, `SESSION_DRIVER=database`, and for purging, `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` |
+| Variables | `APP_URL`, `WORDPRESS_DATABASE_URL` (or the three `WORDPRESS_URL` settings), `CACHE_STORE=database`, `SESSION_DRIVER=database`, and for purging, `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` |
 
 `WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`): the public hostname refused the read-only users created for this demo, and the private one accepted them. Environment variable changes take effect on the next deploy, including for one-off commands.
 
