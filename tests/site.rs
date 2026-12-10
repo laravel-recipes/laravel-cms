@@ -200,7 +200,7 @@ async fn form_posts_reach_wordpress_with_their_body_and_the_visitors_host_forwar
         .assert_redirect_to("https://acme.test/wp-admin/");
     wordpress.assert_sent(|request| {
         request.method() == "POST"
-            && request.has_header("x-forwarded-host", "acme.test")
+            && request.has_header("x-site-host", "acme.test")
             && String::from_utf8_lossy(request.body()).contains("log=ed")
     });
     Ok(())
