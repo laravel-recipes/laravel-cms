@@ -9,8 +9,12 @@
 /public/build
 /public/hot
 
-# Vite SSR bundle
+# Vite SSR bundles, and the public page renderer
 /bootstrap/ssr
+/bootstrap/site
+
+# Gutenberg's block fixtures, downloaded by `npm run fixtures`
+/storage/fixtures
 
 # Local environment
 .env

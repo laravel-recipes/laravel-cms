@@ -1,9 +1,9 @@
-//! Turns stored entry content (WordPress block markup, shortcodes, or classic
-//! HTML) into the HTML a visitor sees.
+//! Prepares stored entry content (WordPress block markup, shortcodes, or classic
+//! HTML) for the page renderer, which turns its blocks into HTML.
 //!
-//! Static blocks already hold their final HTML, so rendering removes their
-//! comment delimiters. Shortcodes need a renderer each; ones without one are left
-//! out of the page and named in `Rendered::unrendered`.
+//! Classic content gets WordPress's paragraphs, and shortcodes are rendered here,
+//! because they draw on the site's media. Each shortcode needs a renderer; ones
+//! without one are left out of the page and named in `Prepared::unrendered`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -18,9 +18,10 @@ pub struct Image {
     pub height: Option<i64>,
 }
 
-pub struct Rendered {
-    pub html: String,
-    /// Shortcodes and dynamic blocks this page uses that have no renderer yet.
+pub struct Prepared {
+    /// The content, still in block format when it was, with shortcodes rendered.
+    pub content: String,
+    /// Shortcodes this page uses that have no renderer yet.
     pub unrendered: BTreeSet<String>,
 }
 
@@ -45,21 +46,19 @@ static BLOCK_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)<(?:p|div|h[1-6]|ul|ol|li|blockquote|figure|table|pre|form|section|hr)[\s>/]").unwrap()
 });
 
-pub fn render(content: &str, context: &Context) -> Rendered {
+pub fn prepare(content: &str, context: &Context) -> Prepared {
     let mut unrendered = BTreeSet::new();
-    let html = if content.contains("<!-- wp:") {
-        blocks(content, &mut unrendered)
+    let content = if content.contains("<!-- wp:") {
+        shortcode_blocks(content)
     } else {
         autop(content)
     };
-    let html = shortcodes(&html, context, &mut unrendered);
-    Rendered { html, unrendered }
+    let content = shortcodes(&content, context, &mut unrendered);
+    Prepared { content, unrendered }
 }
 
-/// Removes block delimiters. A `core/shortcode` block's text gets paragraphs, as
-/// WordPress gives it, and a self-closing block is dynamic: it saved no HTML and
-/// needs a renderer.
-fn blocks(content: &str, unrendered: &mut BTreeSet<String>) -> String {
+/// Gives each `core/shortcode` block's text paragraphs, as WordPress does.
+fn shortcode_blocks(content: &str) -> String {
     let mut html = String::with_capacity(content.len());
     let mut last = 0;
     let mut shortcode_block_start = None;
@@ -79,9 +78,7 @@ fn blocks(content: &str, unrendered: &mut BTreeSet<String>) -> String {
         if !closing && !self_closing && name == "core/shortcode" {
             shortcode_block_start = Some(whole.end());
         }
-        if self_closing {
-            unrendered.insert(format!("block {name}"));
-        }
+        html.push_str(whole.as_str());
         last = whole.end();
     }
     html.push_str(&content[last..]);
@@ -237,9 +234,9 @@ pub fn escape(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn render_plain(content: &str) -> Rendered {
+    fn render_plain(content: &str) -> Prepared {
         let images = HashMap::new();
-        render(
+        prepare(
             content,
             &Context {
                 images: &images,
@@ -249,25 +246,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_saved_block_html_and_drops_delimiters() {
-        let rendered = render_plain(
-            r#"<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">Hi</h3><!-- /wp:heading --><!-- wp:acme/map {"zoom":4} --><div class="map">Zurich</div><!-- /wp:acme/map -->"#,
-        );
-        assert_eq!(
-            rendered.html,
-            r#"<h3 class="wp-block-heading">Hi</h3><div class="map">Zurich</div>"#
-        );
-        assert!(rendered.unrendered.is_empty());
-    }
-
-    #[test]
-    fn names_dynamic_blocks_it_cannot_render() {
-        let rendered = render_plain("<p>Latest:</p><!-- wp:latest-posts {\"postsToShow\":3} /-->");
-        assert_eq!(rendered.html, "<p>Latest:</p>");
-        assert_eq!(
-            rendered.unrendered,
-            BTreeSet::from(["block core/latest-posts".to_owned()])
-        );
+    fn leaves_blocks_to_the_renderer() {
+        let content = r#"<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">Hi</h3><!-- /wp:heading --><!-- wp:latest-posts /-->"#;
+        let prepared = render_plain(content);
+        assert_eq!(prepared.content, content);
+        assert!(prepared.unrendered.is_empty());
     }
 
     #[test]
@@ -275,7 +258,7 @@ mod tests {
         let rendered =
             render_plain(r#"<p>Write [[contact-form-7 id="4"]] [sic].</p>[contact-form-7 id="4" title="Contact"]"#);
         assert_eq!(
-            rendered.html,
+            rendered.content,
             "<p>Write [contact-form-7 id=\"4\"] [sic].</p><!-- [contact-form-7] has no renderer -->\n"
         );
         assert_eq!(
@@ -288,18 +271,21 @@ mod tests {
     fn captions_an_image_and_leaves_bare_text_alone() {
         let image = r#"[caption id="attachment_12" align="aligncenter" width="300"]<img src="/van.png" alt="Van"> Our van[/caption]"#;
         assert_eq!(
-            render_plain(image).html,
+            render_plain(image).content,
             "<figure id=\"attachment_12\" style=\"width: 300px\" class=\"wp-caption aligncenter\"><img src=\"/van.png\" alt=\"Van\"><figcaption class=\"wp-caption-text\">Our van</figcaption></figure>\n"
         );
         let text = r#"<!-- wp:shortcode -->[caption width="300"]Just text.[/caption]<!-- /wp:shortcode -->"#;
         // WordPress unwraps a paragraph holding only a shortcode, so the text stays bare.
-        assert_eq!(render_plain(text).html.trim(), "Just text.");
+        assert_eq!(
+            render_plain(text).content,
+            "<!-- wp:shortcode -->Just text.\n<!-- /wp:shortcode -->"
+        );
     }
 
     #[test]
     fn gives_classic_content_paragraphs() {
         assert_eq!(
-            render_plain("One\nline\n\nTwo").html,
+            render_plain("One\nline\n\nTwo").content,
             "<p>One<br />\nline</p>\n<p>Two</p>\n"
         );
     }
@@ -326,27 +312,27 @@ mod tests {
                 },
             ),
         ]);
-        let html = render(
+        let html = prepare(
             r#"[gallery ids="13,99,12"]"#,
             &Context {
                 images: &images,
                 attached: &[],
             },
         )
-        .html;
+        .content;
         let b = html.find("/b.png").unwrap();
         let a = html.find("/a.png").unwrap();
         assert!(b < a, "{html}");
         assert!(html.contains(r#"alt="B &quot;q&quot;""#));
         assert!(
-            render(
+            prepare(
                 r#"[gallery ids=""]"#,
                 &Context {
                     images: &images,
                     attached: &[]
                 }
             )
-            .html
+            .content
             .trim()
             .is_empty()
         );

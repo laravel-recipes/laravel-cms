@@ -67,13 +67,17 @@ The report is the porting worklist: content types without a template, unknown ta
 - Drafts and unknown paths are 404s.
 - Yoast's title, description, canonical URL and noindex flag go in the page's head. The main menu is the one in the theme's `primary` location.
 
-Block content renders from its saved HTML, with the block comments removed. WordPress's `caption` and `gallery` shortcodes have renderers. A page using a shortcode or dynamic block without one still renders, without that piece, and its response names what's missing in an `X-Cms-Unrendered` header, such as `shortcode contact-form-7`. Pages like that need a port before cutover.
+WordPress's `caption` and `gallery` shortcodes have renderers. A page using a shortcode, or a dynamic block with no component (see below), still renders, without that piece, and its response names what's missing in an `X-Cms-Unrendered` header, such as `shortcode contact-form-7`. Pages like that need a port before cutover.
 
 Images load from the WordPress site's `wp-content/uploads`, so WordPress has to keep serving them until the files move.
 
-## Pages are rendered when content changes
+## Pages are React, rendered to HTML when content changes
 
-Public pages are rendered when content changes, not when someone visits. After each import, `wp:import` renders every public URL and stores the HTML in the `pages` table, and requests serve that stored HTML. `cargo run -- pages:render` does the same on demand; run it after a deploy that changes templates. A render only replaces the pages whose HTML changed and lists them.
+The public site is React, in `resources/js/site`: starter layouts for a page, the latest posts and the 404 page, and a component for each block type that needs one. `npm run build` bundles it into `bootstrap/site/render.js`, and the CMS runs that script with Node once per render pass, sending it every page at once. No Node server runs between renders, and visitors get plain HTML with no JavaScript.
+
+Blocks render the way WordPress renders them. `resources/js/site/blocks/parse.ts` reads WordPress's block format into the same tree as WordPress's `parse_blocks`, checked against all of Gutenberg's parser fixtures (`npm test` downloads them; they're GPL, so they aren't committed). Most blocks render as the HTML WordPress saved. Components in `blocks/core.ts` add what WordPress 7.2 adds when it renders: `wp-block-paragraph` on paragraphs, the block class on older headings and lists, and flow layout classes on groups, quotes, columns and covers. On Gutenberg's fixtures, 276 of 388 render the same as WordPress's `do_blocks`, ignoring whitespace. Most of the rest depend on the theme (global padding, fluid font sizes), on WordPress's interactivity attributes, or on flex layouts, whose CSS WordPress generates per block and the CMS doesn't yet; 49 are dynamic blocks with no component. Register a component for any block with `register` from `blocks/render.ts`.
+
+Public pages are rendered when content changes, not when someone visits. After each import, `wp:import` renders every public URL and stores the HTML in the `pages` table, and requests serve that stored HTML. `cargo run -- pages:render` does the same on demand; run it after a deploy that changes the React components. A render only replaces the pages whose HTML changed and lists them.
 
 That makes the public site cheap to cache at the edge:
 
@@ -82,7 +86,7 @@ That makes the public site cheap to cache at the edge:
 - With `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` set, each render asks Laravel Cloud to purge the pages that changed or disappeared. It purges a page by prefix, because a purge by path leaves copies such as `/about/?utm_source=news` cached, and purges `/` by path so the home page doesn't clear the whole site. A purge Cloud refuses is retried on the next render, and more than 50 at once purge everything in one call.
 - Visitors' cookies don't bypass Cloud's edge cache, so logged-in users see the same public pages as everyone else.
 
-The site's public pages are plain server-rendered HTML, and the default templates use Inertia only in the admin. Laravel Cloud's edge cache ignores `Vary`, so an Inertia page's HTML and its JSON, which share one URL, would overwrite each other in the cache. If you want a more dynamic public UI, you can build it with Inertia, but those pages lose the edge cache.
+The site's public pages are React rendered to plain HTML, and the default templates use Inertia only in the admin. Laravel Cloud's edge cache ignores `Vary`, so an Inertia page's HTML and its JSON, which share one URL, would overwrite each other in the cache. If you want a more dynamic public UI, you can build it with Inertia, but those pages lose the edge cache.
 
 ## Logging in
 

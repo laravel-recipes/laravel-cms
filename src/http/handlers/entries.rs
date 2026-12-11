@@ -35,7 +35,7 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
     let site = Site::load().await?;
     let path = requested.trim_matches('/');
     let Some(entry) = Entry::published_at_path(path).await? else {
-        return Ok(respond(pages::not_found(&site)?));
+        return Ok(respond(pages::not_found(&site).await?));
     };
     // WordPress answers each page on one URL and sends the others to it.
     let canonical = site.url(entry.id, path);

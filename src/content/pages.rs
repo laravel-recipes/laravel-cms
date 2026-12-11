@@ -4,15 +4,16 @@
 //! Laravel Cloud to purge their edge-cached copies. Requests serve the stored HTML,
 //! so a page leaves the edge cache only when it really changed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use laravel::db::{self, values};
 use laravel::http::client;
 use laravel::prelude::*;
+use laravel::process::Process;
 use laravel::time::Dates;
-use laravel::view::Html;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::render::{self, Context, Image};
@@ -21,6 +22,13 @@ use crate::config::services::Cloud;
 
 /// More stale paths than this purge the whole environment in one call.
 const PURGE_EVERYTHING_ABOVE: usize = 50;
+
+/// The Node script that renders pages, built by `npm run build`.
+const RENDERER: &str = "bootstrap/site/render.js";
+
+/// Where the page for URLs with nothing on them is stored. Request paths start
+/// with a slash, so none can ask for it.
+const NOT_FOUND: &str = "404";
 
 pub struct Page {
     pub status: u16,
@@ -76,15 +84,21 @@ struct StoredHash {
 /// edge-cached copies.
 pub async fn refresh() -> laravel::Result<Refresh> {
     let site = Site::load().await?;
-    let mut pages = BTreeMap::new();
-    pages.insert("/".to_owned(), home(&site).await?);
+    let mut drafts = BTreeMap::new();
+    drafts.insert("/".to_owned(), home_draft(&site).await?);
+    drafts.insert(NOT_FOUND.to_owned(), not_found_draft(&site)?);
     for entry in Entry::public().await? {
         let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
-        // The static front page answers on `/`, which `home` rendered.
+        // The static front page answers on `/`, which `home_draft` drew.
         if url != "/" {
-            pages.insert(url, self::entry(&site, entry).await?);
+            drafts.insert(url, entry_draft(&site, entry).await?);
         }
     }
+    let paths: Vec<String> = drafts.keys().cloned().collect();
+    let pages: BTreeMap<String, Page> = paths
+        .into_iter()
+        .zip(draw(drafts.into_values().collect()).await?)
+        .collect();
 
     let stored: HashMap<String, String> = db::query!("SELECT path, hash FROM pages")
         .select_as::<StoredHash>()
@@ -129,6 +143,8 @@ pub async fn refresh() -> laravel::Result<Refresh> {
             .changed
             .iter()
             .chain(&refresh.removed)
+            // The not-found page has no URL of its own to purge.
+            .filter(|path| path.starts_with('/'))
             .map(|path| values! { path: path.as_str() })
             .collect();
         if !stale.is_empty() {
@@ -211,22 +227,107 @@ struct Head {
     noindex: bool,
 }
 
-/// The front page: WordPress's static front page, or the latest posts.
+/// A page before rendering: which React page in `resources/js/site/pages` draws
+/// it, with what props.
+pub struct Draft {
+    status: u16,
+    page: &'static str,
+    props: Value,
+    /// Shortcodes the content uses that have no renderer.
+    unrendered: BTreeSet<String>,
+}
+
+impl Draft {
+    fn new(status: u16, page: &'static str, props: impl Serialize) -> laravel::Result<Self> {
+        Ok(Self {
+            status,
+            page,
+            props: serde_json::to_value(props)?,
+            unrendered: BTreeSet::new(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Drawn {
+    pages: Vec<DrawnPage>,
+}
+
+#[derive(Deserialize)]
+struct DrawnPage {
+    html: String,
+    unrendered: Vec<String>,
+}
+
+/// Renders drafts to HTML with React, in one Node process for all of them.
+pub async fn draw(drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
+    if drafts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = json!({
+        "pages": drafts.iter().map(|d| json!({ "path": "", "page": d.page, "props": d.props })).collect::<Vec<_>>(),
+    });
+    let result = Process::new(["node", RENDERER])
+        .input(serde_json::to_vec(&input)?)
+        .timeout(10.minutes())
+        .run()
+        .await?
+        .ensure_successful()?;
+    let drawn: Drawn = serde_json::from_slice(result.output_bytes())?;
+    Ok(drafts
+        .into_iter()
+        .zip(drawn.pages)
+        .map(|(draft, drawn)| {
+            let mut unrendered = draft.unrendered;
+            unrendered.extend(drawn.unrendered);
+            let unrendered = unrendered.into_iter().collect::<Vec<_>>().join(", ");
+            Page {
+                status: draft.status,
+                html: drawn.html,
+                unrendered: Some(unrendered).filter(|u| !u.is_empty()),
+            }
+        })
+        .collect())
+}
+
+async fn draw_one(draft: Draft) -> laravel::Result<Page> {
+    Ok(draw(vec![draft]).await?.remove(0))
+}
+
+/// The front page, rendered.
 pub async fn home(site: &Site) -> laravel::Result<Page> {
+    draw_one(home_draft(site).await?).await
+}
+
+/// An entry's page, rendered.
+pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
+    draw_one(entry_draft(site, entry).await?).await
+}
+
+/// The page for URLs with nothing on them, as last rendered.
+pub async fn not_found(site: &Site) -> laravel::Result<Page> {
+    match Page::stored(NOT_FOUND).await? {
+        Some(page) => Ok(page),
+        None => draw_one(not_found_draft(site)?).await,
+    }
+}
+
+/// The front page: WordPress's static front page, or the latest posts.
+async fn home_draft(site: &Site) -> laravel::Result<Draft> {
     match site.front_page_id {
         Some(id) => match Entry::published(id).await? {
-            Some(entry) => self::entry(site, entry).await,
-            None => not_found(site),
+            Some(entry) => entry_draft(site, entry).await,
+            None => not_found_draft(site),
         },
-        None => posts(site, "/").await,
+        None => posts_draft(site, "/").await,
     }
 }
 
 /// An entry's page, or the latest posts when the entry is the posts page.
-pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
+async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
     if Some(entry.id) == site.posts_page_id {
-        return posts(site, &url).await;
+        return posts_draft(site, &url).await;
     }
 
     let gallery_ids = gallery_ids(&entry.content);
@@ -250,7 +351,7 @@ pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
             (m.id, image)
         })
         .collect();
-    let rendered = render::render(
+    let prepared = render::prepare(
         &entry.content,
         &Context {
             images: &images,
@@ -270,16 +371,13 @@ pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
     } else {
         Vec::new()
     };
-    let comment_html: Vec<String> = comments
+    let comments: Vec<_> = comments
         .iter()
-        .map(|c| {
-            let date = c.created_at.map(|at| at.format("%B %-d, %Y")).unwrap_or_default();
-            format!(
-                "<p class=\"comment-meta\"><strong>{}</strong> <time>{date}</time></p><p>{}</p>",
-                render::escape(&c.author_name),
-                // Commenters write limited HTML, which WordPress filters the same way.
-                ammonia::clean(&c.content).replace('\n', "<br>")
-            )
+        .map(|c| CommentProps {
+            author_name: &c.author_name,
+            date: c.created_at.map(|at| at.format("%B %-d, %Y")).unwrap_or_default(),
+            // Commenters write limited HTML, which WordPress filters the same way.
+            html: format!("<p>{}</p>", ammonia::clean(&c.content).replace('\n', "<br>")),
         })
         .collect();
 
@@ -298,53 +396,32 @@ pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
         ),
         noindex: entry.seo_noindex,
     };
-    let unrendered = rendered.unrendered.iter().cloned().collect::<Vec<_>>().join(", ");
     let date = (entry.kind == "post").then(|| entry.date()).flatten();
-    let html = view(
-        "entries.show",
-        EntryPage {
-            head,
-            site,
-            entry: &entry,
-            date,
-            featured,
-            comments,
-        },
-    )
-    // Entry content comes from the site's editors, as WordPress's does.
-    .with_html("content", Html::raw(rendered.html))
-    .with_html("comment_list", Html::raw(comment_html.join("\n")))
-    .render()?;
-    Ok(Page {
-        status: 200,
-        html: html.into_string(),
-        unrendered: Some(unrendered).filter(|u| !u.is_empty()),
-    })
+    let mut draft = Draft::new(
+        200,
+        "entry",
+        json!({
+            "head": head,
+            "site": site,
+            "entry": { "id": entry.id, "kind": entry.kind, "title": entry.title },
+            "date": date,
+            "featured": featured,
+            "content": prepared.content,
+            "comments": comments,
+        }),
+    )?;
+    draft.unrendered = prepared.unrendered;
+    Ok(draft)
 }
 
-pub fn not_found(site: &Site) -> laravel::Result<Page> {
+fn not_found_draft(site: &Site) -> laravel::Result<Draft> {
     let head = Head {
         title: format!("Page not found - {}", site.name),
         description: None,
         canonical: None,
         noindex: false,
     };
-    let html = view("entries.not_found", data! { head, site }).render()?;
-    Ok(Page {
-        status: 404,
-        html: html.into_string(),
-        unrendered: None,
-    })
-}
-
-#[derive(Serialize)]
-struct EntryPage<'a> {
-    head: Head,
-    site: &'a Site,
-    entry: &'a Entry,
-    date: Option<String>,
-    featured: Option<FeaturedImage>,
-    comments: Vec<Comment>,
+    Draft::new(404, "not_found", json!({ "head": head, "site": site }))
 }
 
 #[derive(Serialize)]
@@ -353,13 +430,18 @@ struct FeaturedImage {
     alt: String,
 }
 
-#[derive(db::FromRow, Serialize)]
+#[derive(db::FromRow)]
 struct Comment {
     author_name: String,
-    #[serde(skip)]
     content: String,
-    #[serde(skip)]
     created_at: Option<laravel::time::Timestamp>,
+}
+
+#[derive(Serialize)]
+struct CommentProps<'a> {
+    author_name: &'a str,
+    date: String,
+    html: String,
 }
 
 #[derive(Serialize)]
@@ -369,7 +451,7 @@ struct PostSummary {
     date: Option<String>,
 }
 
-async fn posts(site: &Site, url: &str) -> laravel::Result<Page> {
+async fn posts_draft(site: &Site, url: &str) -> laravel::Result<Draft> {
     let posts: Vec<PostSummary> = Entry::latest_posts(10)
         .await?
         .into_iter()
@@ -385,12 +467,7 @@ async fn posts(site: &Site, url: &str) -> laravel::Result<Page> {
         canonical: Some(absolute(url)),
         noindex: false,
     };
-    let html = view("entries.index", data! { head, site, posts }).render()?;
-    Ok(Page {
-        status: 200,
-        html: html.into_string(),
-        unrendered: None,
-    })
+    Draft::new(200, "posts", json!({ "head": head, "site": site, "posts": posts }))
 }
 
 /// A URL path on the site's own host: the request's during a request, and

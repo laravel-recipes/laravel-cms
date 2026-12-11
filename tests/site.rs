@@ -98,7 +98,7 @@ async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Re
     seed().await?;
 
     app.get("/draft/").await.assert_status(404);
-    app.get("/team/").await.assert_status(404);
+    app.get("/team/").await.assert_status(404).assert_see("Page not found");
     Ok(())
 }
 
@@ -138,7 +138,7 @@ async fn pages_are_served_as_rendered_until_their_content_changes(app: Applicati
     app.command("pages:render")
         .await
         .assert_successful()
-        .assert_error_output_contains("Rendered 4 pages: 4 changed, 0 removed");
+        .assert_error_output_contains("Rendered 5 pages: 5 changed, 0 removed");
 
     db::table("entries")
         .filter(db::col("id").eq(5))
@@ -152,7 +152,7 @@ async fn pages_are_served_as_rendered_until_their_content_changes(app: Applicati
     app.command("pages:render")
         .await
         .assert_successful()
-        .assert_error_output_contains("Rendered 4 pages: 1 changed, 0 removed")
+        .assert_error_output_contains("Rendered 5 pages: 1 changed, 0 removed")
         .assert_output_contains("changed /about/\n")
         .assert_output_missing("changed /about/team/");
     app.get("/about/").await.assert_see("Plumbers since 1987.");
