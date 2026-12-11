@@ -10,6 +10,10 @@ pub fn routes(route: &mut Router) {
         route.middleware(RedirectIfAuthenticated).group(|route| {
             route.get("/login", auth::show);
             route.post("/login", auth::login);
+            route.get("/forgot-password", auth::show_forgot_password);
+            route.post("/forgot-password", auth::send_reset_link);
+            route.get("/reset-password/{token}", auth::show_reset_password);
+            route.post("/reset-password", auth::reset_password);
         });
         route.middleware(Authenticate).group(|route| {
             route.get("/", admin::home);

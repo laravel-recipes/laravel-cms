@@ -1,4 +1,6 @@
+use laravel::auth::ResetPasswordEmail;
 use laravel::db::{self, values};
+use laravel::mail;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -97,5 +99,39 @@ async fn a_password_set_here_replaces_the_wordpress_one(app: Application) -> lar
 #[laravel::test]
 async fn the_admin_is_for_logged_in_users(app: Application) -> laravel::Result<()> {
     app.get("/admin").await.assert_redirect_to("/admin/login");
+    Ok(())
+}
+
+/// Users the import brought over without a readable hash, or who forgot their
+/// WordPress password, set one by email, and the WordPress hash stops counting.
+#[laravel::test]
+async fn imported_users_can_set_a_password_by_email(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    imported(WP_HASH, None).await?;
+
+    app.post("/admin/forgot-password")
+        .form([("email", "Ed@Acme.test")])
+        .await
+        .assert_redirect();
+    let emails = mail.queued::<ResetPasswordEmail>();
+    assert_eq!(emails.len(), 1);
+    let token = emails[0].mailable().token.clone();
+
+    app.post("/admin/reset-password")
+        .form([
+            ("token", token.as_str()),
+            ("email", "Ed@Acme.test"),
+            ("password", "a brand new password"),
+            ("password_confirmation", "a brand new password"),
+        ])
+        .await
+        .assert_redirect_to("/admin/login");
+
+    assert_eq!(hashes().await?.legacy_password, None);
+    log_in(&app, PASSWORD).await.assert_invalid(&["email"]).assert_guest();
+    log_in(&app, "a brand new password")
+        .await
+        .assert_redirect_to("/admin")
+        .assert_authenticated();
     Ok(())
 }

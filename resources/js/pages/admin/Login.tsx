@@ -1,7 +1,8 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 export default function Login() {
+    const { status } = usePage<{ status?: string }>().props;
     const form = useForm({ email: '', password: '', remember: false });
 
     function submit(event: FormEvent) {
@@ -20,6 +21,7 @@ export default function Login() {
                             Use the email and password you had on the WordPress site.
                         </p>
                     </div>
+                    {status && <p className="text-sm text-green-700">{status}</p>}
                     <label className="block text-sm font-medium">
                         Email
                         <input
@@ -59,6 +61,9 @@ export default function Login() {
                     >
                         Log in
                     </button>
+                    <Link href="/admin/forgot-password" className="block text-center text-sm text-[#706f6c] underline">
+                        Forgot your password?
+                    </Link>
                 </form>
             </div>
         </>

@@ -1,4 +1,4 @@
-use laravel::auth::Auth;
+use laravel::auth::{Auth, Passwords};
 use laravel::db::{self, col, values};
 use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, Page, props};
@@ -68,6 +68,63 @@ async fn credentials(auth: &Auth<User>, login: &Login) -> laravel::Result<Option
     };
     let matched = wordpress::password::check(login.password.as_str(), legacy).await;
     Ok(matched.then_some((user, true)))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ForgotPassword {
+    #[transform(lowercase)]
+    #[validate(required, email)]
+    email: String,
+}
+
+pub async fn show_forgot_password() -> Page {
+    inertia::render("admin/ForgotPassword", props! {})
+}
+
+/// Imported users whose WordPress hash the import couldn't read start here.
+pub async fn send_reset_link(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
+    passwords.send_reset_link(&form.email).await?;
+    Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ResetPassword {
+    #[validate(required)]
+    token: String,
+    #[transform(lowercase)]
+    #[validate(required, email)]
+    email: String,
+    #[validate(required, password, confirmed)]
+    password: Password,
+}
+
+#[laravel::query]
+pub struct ResetLink {
+    #[default]
+    email: String,
+}
+
+#[laravel::auth::page(reset_password)]
+pub async fn show_reset_password(Params(token): Params<String>, Query(ResetLink { email }): Query<ResetLink>) -> Page {
+    inertia::render("admin/ResetPassword", props! { "token" => token, "email" => email })
+}
+
+pub async fn reset_password(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ResetPassword>,
+) -> laravel::Result<Redirect> {
+    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+    // The new password replaces the WordPress one for good.
+    db::table("users")
+        .filter(col("id").eq(user.id))
+        .update(values! { legacy_password: None::<String> })
+        .await?;
+    Ok(redirect!(show).with("status", "Your password has been reset."))
 }
 
 pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
