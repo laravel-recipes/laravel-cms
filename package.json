@@ -9,7 +9,7 @@
         "build": "vp build && vp build --ssr resources/js/site/render.tsx --outDir bootstrap/site",
         "build:ssr": "npm run build && vp build --ssr",
         "fixtures": "sh scripts/gutenberg-fixtures.sh",
-        "test": "npm run fixtures && vp test run",
+        "test": "npm run fixtures && LARAVEL_BYPASS_ENV_CHECK=1 vp test run",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "check": "vp check",
