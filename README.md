@@ -105,7 +105,8 @@ The demo runs at https://wordpress.laravel.recipes. Its WordPress, where editors
 | Deploy command | `/var/www/bin/laravel-cms migrate --force && /var/www/bin/laravel-cms pages:render` |
 | Database | its own database on any MySQL 8 or Postgres cluster |
 | Scheduler | On (imports from WordPress every minute) |
-| Variables | `APP_URL`, `WORDPRESS_DATABASE_URL` (or the three `WORDPRESS_URL` settings), `CACHE_STORE=database`, `SESSION_DRIVER=database`, and for purging, `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` |
+| Email | Resend, attached to the environment, which sets `MAIL_MAILER`, `RESEND_API_KEY` and the sender. The demo sends from `noreply@artisan.build` |
+| Variables | `APP_URL`, `WORDPRESS_DATABASE_URL` (or the three `WORDPRESS_URL` settings), `CACHE_STORE=database`, `SESSION_DRIVER=database`, `QUEUE_CONNECTION=sync` so reset emails send without a worker, and for purging, `CLOUD_API_TOKEN` and `CLOUD_ENVIRONMENT_ID` |
 
 `WORDPRESS_DATABASE_URL` works best with a read-only database user. On Cloud's MySQL, use the cluster's private hostname (`….db.laravel.cloud`): the public hostname refused the read-only users created for this demo, and the private one accepted them. Environment variable changes take effect on the next deploy, including for one-off commands.
 
