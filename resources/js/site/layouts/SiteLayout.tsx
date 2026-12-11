@@ -1,7 +1,18 @@
 import type { ReactNode } from 'react';
 import type { Head, Site } from '../types';
 
-export default function SiteLayout({ head, site, children }: { head: Head; site: Site; children: ReactNode }) {
+export default function SiteLayout({
+    head,
+    site,
+    css,
+    children,
+}: {
+    head: Head;
+    site: Site;
+    /** Styles the page's blocks need, such as their layouts. */
+    css?: string;
+    children: ReactNode;
+}) {
     return (
         <html lang="en">
             <head>
@@ -12,6 +23,7 @@ export default function SiteLayout({ head, site, children }: { head: Head; site:
                 {head.canonical && <link rel="canonical" href={head.canonical} />}
                 {head.noindex && <meta name="robots" content="noindex, nofollow" />}
                 <link rel="stylesheet" href="/site.css" />
+                {css && <style dangerouslySetInnerHTML={{ __html: css }} />}
             </head>
             <body>
                 <header className="site-header">

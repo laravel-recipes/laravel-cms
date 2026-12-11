@@ -116,6 +116,68 @@ main.wrap {
     margin-bottom: 4px;
 }
 
+/*
+ * Block layouts, as WordPress's global styles define them. The CSS a block's own
+ * layout settings need, such as a group's justification, is in its page's head.
+ */
+:root {
+    --wp--style--block-gap: 24px;
+}
+:root :where(.is-layout-flow, .is-layout-constrained) > * {
+    margin-block-start: var(--wp--style--block-gap);
+    margin-block-end: 0;
+}
+:root :where(.is-layout-flow, .is-layout-constrained) > :first-child {
+    margin-block-start: 0;
+}
+:root :where(.is-layout-flow, .is-layout-constrained) > :last-child {
+    margin-block-end: 0;
+}
+:root :where(.is-layout-flex, .is-layout-grid) {
+    gap: var(--wp--style--block-gap);
+}
+.is-layout-flow > .alignleft,
+.is-layout-constrained > .alignleft {
+    float: left;
+    margin-left: 0;
+    margin-right: 2em;
+}
+.is-layout-flow > .alignright,
+.is-layout-constrained > .alignright {
+    float: right;
+    margin-left: 2em;
+    margin-right: 0;
+}
+.is-layout-flow > .aligncenter,
+.is-layout-constrained > .aligncenter {
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+.is-layout-constrained > :where(:not(.alignleft):not(.alignright):not(.alignfull)) {
+    max-width: var(--wp--style--global--content-size, none);
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+.is-layout-constrained > .alignwide {
+    max-width: var(--wp--style--global--wide-size, none);
+}
+body .is-layout-flex {
+    display: flex;
+}
+.is-layout-flex {
+    flex-wrap: wrap;
+    align-items: center;
+}
+.is-layout-flex > :is(*, div) {
+    margin: 0;
+}
+body .is-layout-grid {
+    display: grid;
+}
+.is-layout-grid > :is(*, div) {
+    margin: 0;
+}
+
 .wp-block-heading {
     line-height: 1.25;
     margin-top: 40px;
@@ -145,9 +207,10 @@ main.wrap {
     margin-left: auto;
     margin-right: auto;
 }
-.wp-block-gallery {
+body .wp-block-gallery {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
+    align-items: start;
     gap: 12px;
     margin: 32px 0;
 }
@@ -163,11 +226,17 @@ main.wrap {
     margin: 40px 0;
 }
 .wp-block-columns {
-    display: flex;
+    align-items: normal !important;
+}
+:root :where(.wp-block-columns-is-layout-flex) {
     gap: 24px;
 }
 .wp-block-column {
     flex: 1;
+    min-width: 0;
+}
+:root :where(.wp-block-buttons-is-layout-flex) {
+    gap: 12px;
 }
 .wp-block-button__link {
     display: inline-block;
@@ -176,6 +245,68 @@ main.wrap {
     padding: 10px 20px;
     border-radius: 8px;
     text-decoration: none;
+}
+
+/* Navigation blocks render as plain lists; submenus open on hover and keyboard focus. */
+.wp-block-navigation ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.wp-block-navigation__container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: inherit;
+}
+.wp-block-navigation.is-vertical .wp-block-navigation__container {
+    flex-direction: column;
+}
+.wp-block-navigation-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.wp-block-navigation-item__content {
+    color: inherit;
+    text-decoration: none;
+}
+.wp-block-navigation__submenu-icon {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    display: inline-flex;
+}
+.wp-block-navigation__submenu-icon svg {
+    stroke: currentColor;
+}
+.wp-block-navigation__submenu-container {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 180px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 12px !important;
+    z-index: 2;
+    flex-direction: column;
+}
+.wp-block-navigation-item:hover > .wp-block-navigation__submenu-container,
+.wp-block-navigation-item:focus-within > .wp-block-navigation__submenu-container {
+    display: flex;
+}
+.wp-block-latest-posts__post-date,
+.wp-block-latest-comments__comment-date {
+    display: block;
+    color: var(--muted);
+    font-size: 15px;
+}
+.wp-block-latest-comments {
+    padding-left: 0;
+    list-style: none;
 }
 
 .comments {

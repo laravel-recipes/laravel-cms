@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::blocks::{self, BlockData};
 use super::render::{self, Context, Image};
 use super::{Entry, Media, Site};
 use crate::config::services::Cloud;
@@ -97,7 +98,7 @@ pub async fn refresh() -> laravel::Result<Refresh> {
     let paths: Vec<String> = drafts.keys().cloned().collect();
     let pages: BTreeMap<String, Page> = paths
         .into_iter()
-        .zip(draw(drafts.into_values().collect()).await?)
+        .zip(draw(&site, drafts.into_values().collect()).await?)
         .collect();
 
     let stored: HashMap<String, String> = db::query!("SELECT path, hash FROM pages")
@@ -260,11 +261,12 @@ struct DrawnPage {
 }
 
 /// Renders drafts to HTML with React, in one Node process for all of them.
-pub async fn draw(drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
+async fn draw(site: &Site, drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
     if drafts.is_empty() {
         return Ok(Vec::new());
     }
     let input = json!({
+        "blocks": BlockData::load(site).await?,
         "pages": drafts.iter().map(|d| json!({ "path": "", "page": d.page, "props": d.props })).collect::<Vec<_>>(),
     });
     let result = Process::new(["node", RENDERER])
@@ -290,25 +292,25 @@ pub async fn draw(drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
         .collect())
 }
 
-async fn draw_one(draft: Draft) -> laravel::Result<Page> {
-    Ok(draw(vec![draft]).await?.remove(0))
+async fn draw_one(site: &Site, draft: Draft) -> laravel::Result<Page> {
+    Ok(draw(site, vec![draft]).await?.remove(0))
 }
 
 /// The front page, rendered.
 pub async fn home(site: &Site) -> laravel::Result<Page> {
-    draw_one(home_draft(site).await?).await
+    draw_one(site, home_draft(site).await?).await
 }
 
 /// An entry's page, rendered.
 pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
-    draw_one(entry_draft(site, entry).await?).await
+    draw_one(site, entry_draft(site, entry).await?).await
 }
 
 /// The page for URLs with nothing on them, as last rendered.
 pub async fn not_found(site: &Site) -> laravel::Result<Page> {
     match Page::stored(NOT_FOUND).await? {
         Some(page) => Ok(page),
-        None => draw_one(not_found_draft(site)?).await,
+        None => draw_one(site, not_found_draft(site)?).await,
     }
 }
 
@@ -403,7 +405,10 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
         json!({
             "head": head,
             "site": site,
-            "entry": { "id": entry.id, "kind": entry.kind, "title": entry.title },
+            "entry": {
+                "id": entry.id, "kind": entry.kind, "title": entry.title, "url": url,
+                "date": entry.date(), "datetime": entry.published_at.map(blocks::iso8601),
+            },
             "date": date,
             "featured": featured,
             "content": prepared.content,

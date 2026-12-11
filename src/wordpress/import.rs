@@ -47,12 +47,13 @@ pub struct PluginStatus {
 }
 
 const PUBLIC_TYPES: &[&str] = &["post", "page"];
+/// Types the CMS keeps without giving them pages: navigation blocks show the menus.
+const STORED_TYPES: &[&str] = &["wp_navigation"];
 const INTERNAL_TYPES: &[&str] = &[
     "wp_block",
     "wp_template",
     "wp_template_part",
     "wp_global_styles",
-    "wp_navigation",
     "wp_font_family",
     "wp_font_face",
     "customize_changeset",
@@ -109,7 +110,7 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
             "revision" => revisions.push(post),
             t if INTERNAL_TYPES.contains(&t) => *report.skipped_types.entry(t.to_owned()).or_default() += 1,
             t => {
-                if !PUBLIC_TYPES.contains(&t) {
+                if !PUBLIC_TYPES.contains(&t) && !STORED_TYPES.contains(&t) {
                     *report.types_without_template.entry(t.to_owned()).or_default() += 1;
                 }
                 entries.push(post);

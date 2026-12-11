@@ -9,8 +9,11 @@
  */
 
 import type { ReactNode } from 'react';
+import type { BlockData, CurrentEntry } from '../types';
 import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { Styles } from './layout';
+import { applyLayout, stylesheet } from './layout';
 import type { Attributes, Block } from './parse';
 import { parse } from './parse';
 
@@ -21,7 +24,32 @@ export interface BlockProps {
     html: string;
     /** Only the inner blocks, rendered. */
     innerBlocks: string;
+    context: BlockContext;
+    /** Renders more block content inside this block, such as the menu a navigation block shows. */
+    renderContent: (content: string) => string;
 }
+
+/** What dynamic blocks read: the site's content, the page's entry, and the blocks this one is inside. */
+export interface BlockContext {
+    data: BlockData;
+    entry: CurrentEntry | null;
+    /** Names of the blocks this one is inside, outermost first. */
+    ancestors: string[];
+}
+
+const emptyData: BlockData = {
+    name: '',
+    tagline: '',
+    front_page_id: null,
+    posts: [],
+    pages: [],
+    categories: [],
+    tags: [],
+    archives: [],
+    comments: [],
+    navigations: {},
+    menu: [],
+};
 
 /**
  * A block's component. It may return a React element, or a string of HTML for
@@ -40,34 +68,56 @@ export interface Rendered {
     html: string;
     /** Dynamic blocks with no component, such as `block core/latest-posts`. */
     unrendered: Set<string>;
+    /** CSS the blocks' layouts need, for the page's head. */
+    css: string;
 }
 
-export function render(content: string): Rendered {
+export function render(
+    content: string,
+    page: { data?: BlockData; entry?: CurrentEntry | null; ancestors?: string[] } = {},
+): Rendered {
     const unrendered = new Set<string>();
+    const styles: Styles = new Map();
+    const context = { data: page.data ?? emptyData, entry: page.entry ?? null, ancestors: page.ancestors ?? [] };
     const html = parse(content)
-        .map((block) => renderBlock(block, unrendered))
+        .map((block) => renderBlock(block, { unrendered, styles }, context))
         .join('');
-    return { html, unrendered };
+    return { html, unrendered, css: stylesheet(styles) };
 }
 
-function renderBlock(block: Block, unrendered: Set<string>): string {
-    const inner = block.innerBlocks.map((child) => renderBlock(child, unrendered));
+interface Collected {
+    unrendered: Set<string>;
+    styles: Styles;
+}
+
+function renderBlock(block: Block, collected: Collected, context: BlockContext): string {
+    const inside = block.blockName ? { ...context, ancestors: [...context.ancestors, block.blockName] } : context;
+    const inner = block.innerBlocks.map((child) => renderBlock(child, collected, inside));
     let next = 0;
     const html = block.innerContent.map((piece) => piece ?? inner[next++]).join('');
     if (block.blockName === null) {
         return html;
     }
 
+    // Block supports, such as layout, apply after the block's component, as WordPress's render_block filter does.
     const component = components.get(block.blockName);
     if (!component) {
         if (block.innerContent.length === 0) {
-            unrendered.add(`block ${block.blockName}`);
+            collected.unrendered.add(`block ${block.blockName}`);
         }
-        return html;
+        return applyLayout(html, block, collected.styles);
     }
-    const output = component({ block, attrs: block.attrs ?? {}, html, innerBlocks: inner.join('') });
-    if (typeof output === 'string') {
-        return output;
-    }
-    return isValidElement(output) ? renderToStaticMarkup(output) : '';
+    const output = component({
+        block,
+        attrs: block.attrs ?? {},
+        html,
+        innerBlocks: inner.join(''),
+        context,
+        renderContent: (content) =>
+            parse(content)
+                .map((child) => renderBlock(child, collected, inside))
+                .join(''),
+    });
+    const rendered = typeof output === 'string' ? output : isValidElement(output) ? renderToStaticMarkup(output) : '';
+    return applyLayout(rendered, block, collected.styles);
 }

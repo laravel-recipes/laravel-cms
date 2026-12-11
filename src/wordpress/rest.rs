@@ -59,7 +59,9 @@ pub async fn read(url: &str, username: &str, password: &str) -> laravel::Result<
     let rest_base_of = |taxonomy: &str| text(&taxonomies[taxonomy]["rest_base"]);
     let types = site.json("/wp/v2/types?context=edit").await?;
     for (name, kind) in types.as_object().into_iter().flatten() {
-        if matches!(name.as_str(), "attachment" | "nav_menu_item") || name.starts_with("wp_") {
+        // Block-editor menus are WordPress's own type, but navigation blocks show them.
+        if matches!(name.as_str(), "attachment" | "nav_menu_item") || name.starts_with("wp_") && name != "wp_navigation"
+        {
             continue;
         }
         let base = format!("/{}/{}", text(&kind["rest_namespace"]), text(&kind["rest_base"]));

@@ -1,10 +1,19 @@
 import SiteLayout from '../layouts/SiteLayout';
 import type { EntryProps } from '../types';
 
-/** An entry's page. `html` is its content, already rendered from blocks. */
-export default function Entry({ head, site, entry, date, featured, comments, html }: EntryProps & { html: string }) {
+/** An entry's page. `html` is its content, already rendered from blocks, and `css` the styles its blocks need. */
+export default function Entry({
+    head,
+    site,
+    entry,
+    date,
+    featured,
+    comments,
+    html,
+    css,
+}: EntryProps & { html: string; css: string }) {
     return (
-        <SiteLayout head={head} site={site}>
+        <SiteLayout head={head} site={site} css={css}>
             <article className={`entry entry-${entry.kind}`}>
                 <h1 className="entry-title">{entry.title}</h1>
                 {date && (

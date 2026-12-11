@@ -6,20 +6,21 @@
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import './blocks/core';
+import './blocks/dynamic';
 import { render } from './blocks/render';
 import Entry from './pages/Entry';
 import NotFound from './pages/NotFound';
 import Posts from './pages/Posts';
-import type { PageRequest, PageResult } from './types';
+import type { BlockData, PageRequest, PageResult } from './types';
 
-export function renderPage(request: PageRequest): PageResult {
+export function renderPage(request: PageRequest, data: BlockData): PageResult {
     let unrendered: string[] = [];
     let element;
     switch (request.page) {
         case 'entry': {
-            const content = render(request.props.content);
+            const content = render(request.props.content, { data, entry: request.props.entry });
             unrendered = [...content.unrendered].sort();
-            element = <Entry {...request.props} html={content.html} />;
+            element = <Entry {...request.props} html={content.html} css={content.css} />;
             break;
         }
         case 'posts':
@@ -37,8 +38,8 @@ async function main() {
     for await (const chunk of process.stdin) {
         input += String(chunk);
     }
-    const { pages } = JSON.parse(input) as { pages: PageRequest[] };
-    process.stdout.write(JSON.stringify({ pages: pages.map(renderPage) }));
+    const { blocks, pages } = JSON.parse(input) as { blocks: BlockData; pages: PageRequest[] };
+    process.stdout.write(JSON.stringify({ pages: pages.map((page) => renderPage(page, blocks)) }));
 }
 
 if (process.argv[1]?.endsWith('render.js')) {

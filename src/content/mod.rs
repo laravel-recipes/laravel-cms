@@ -1,5 +1,6 @@
 //! The public site's content: entries, the site's settings and its menu.
 
+pub mod blocks;
 pub mod pages;
 pub mod render;
 
@@ -124,7 +125,7 @@ struct MenuRow {
     target_title: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct MenuItem {
     pub title: String,
     pub url: String,
@@ -146,6 +147,11 @@ pub struct Site {
     /// WordPress's permalinks end in a slash when its structure does.
     #[serde(skip)]
     pub trailing_slash: bool,
+    /// Where category and tag archives' URLs start, such as `category`.
+    #[serde(skip)]
+    pub category_base: String,
+    #[serde(skip)]
+    pub tag_base: String,
 }
 
 impl Site {
@@ -170,6 +176,8 @@ impl Site {
             posts_page_id: id("page_for_posts").filter(|_| static_front),
             uploads_url: format!("{}/wp-content/uploads", home.trim_end_matches('/')),
             trailing_slash: text("permalink_structure").ends_with('/'),
+            category_base: base(&text("category_base"), "category"),
+            tag_base: base(&text("tag_base"), "tag"),
         })
     }
 
@@ -184,6 +192,14 @@ impl Site {
 
     pub fn media_url(&self, file: &str) -> String {
         format!("{}/{file}", self.uploads_url)
+    }
+}
+
+/// A taxonomy's URL base from WordPress's permalink settings, or its default.
+fn base(setting: &str, default: &str) -> String {
+    match setting.trim_matches('/') {
+        "" => default.to_owned(),
+        base => base.to_owned(),
     }
 }
 
