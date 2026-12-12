@@ -52,6 +52,8 @@ pub struct WpPost {
     pub post_title: String,
     pub post_content: String,
     pub post_excerpt: String,
+    /// The password visitors must enter to read the post, or empty.
+    pub post_password: String,
     pub post_author: i64,
     pub post_parent: i64,
     pub menu_order: i64,

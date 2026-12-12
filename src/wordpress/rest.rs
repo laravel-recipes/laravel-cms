@@ -390,6 +390,8 @@ fn wp_post(post: &Value, kind: &str, status: &str, parent: i64) -> WpPost {
         post_title: raw(&post["title"]),
         post_content: raw(&post["content"]),
         post_excerpt: raw(&post["excerpt"]),
+        // Only `context=edit` shows it, and revisions have none.
+        post_password: text(&post["password"]),
         post_author: int(&post["author"]),
         post_parent: parent,
         menu_order: int(&post["menu_order"]),

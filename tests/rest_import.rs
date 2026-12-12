@@ -13,7 +13,7 @@ fn over_rest() -> Application {
         .create()
 }
 
-/// A WordPress with one category-tagged post and one user, optionally running the
+/// A WordPress with two category-tagged posts, one password-protected, and one user, optionally running the
 /// Laravel CMS Export plugin. Its category has term ID 2 but term taxonomy ID 7,
 /// as on any site where WordPress's two IDs have drifted apart.
 fn wordpress(with_export: bool) -> client::HttpFake {
@@ -41,6 +41,12 @@ fn wordpress(with_export: bool) -> client::HttpFake {
                 "id": 10, "slug": "hello", "status": "publish", "parent": 0, "author": 1, "menu_order": 0,
                 "title": { "raw": "Hello" }, "content": { "raw": "<p>Hi.</p>" }, "excerpt": { "raw": "" },
                 "date_gmt": "2026-12-01T09:00:00", "modified_gmt": "2026-12-01T09:00:00",
+                "categories": [2], "meta": {}, "featured_media": 0, "template": "",
+                "permalink_template": "https://wp.test/%postname%/",
+            }, {
+                "id": 11, "slug": "secret", "status": "publish", "password": "hunter2", "parent": 0, "author": 1,
+                "menu_order": 0, "title": { "raw": "Secret" }, "content": { "raw": "<p>Only for clients.</p>" },
+                "excerpt": { "raw": "" }, "date_gmt": "2026-12-02T09:00:00", "modified_gmt": "2026-12-02T09:00:00",
                 "categories": [2], "meta": {}, "featured_media": 0, "template": "",
                 "permalink_template": "https://wp.test/%postname%/",
             }]),
@@ -120,6 +126,30 @@ async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) ->
         .await?;
     assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
     app.get("/hello/").await.assert_ok().assert_see("Hi.");
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct Status {
+    status: String,
+}
+
+#[laravel::test(app = over_rest)]
+async fn password_protected_posts_are_imported_as_private(app: Application) -> laravel::Result<()> {
+    let _wordpress = wordpress(true);
+    app.command("wp:import")
+        .await
+        .assert_successful()
+        .assert_output_contains("11: Secret");
+
+    let entry: Option<Status> = db::query!("SELECT status FROM entries WHERE id = 11")
+        .select_one_as()
+        .await?;
+    assert_eq!(entry.map(|e| e.status).as_deref(), Some("private"));
+    app.get("/secret/")
+        .await
+        .assert_not_found()
+        .assert_dont_see("Only for clients.");
     Ok(())
 }
 

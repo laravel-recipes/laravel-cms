@@ -58,6 +58,15 @@ pub async fn wp_import(
         counts(&report.unmapped_meta_keys),
         console,
     );
+    list(
+        "Password-protected, imported as private (share with signed links):",
+        report
+            .password_protected
+            .iter()
+            .map(|(id, title)| format!("{id}: {title}"))
+            .collect(),
+        console,
+    );
     let unrendered = |usages: &std::collections::BTreeMap<String, import::Usage>| {
         usages
             .iter()

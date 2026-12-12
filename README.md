@@ -57,6 +57,8 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 
 The report is the porting worklist: content types without a template, unknown taxonomies, meta keys kept in `fields`, blocks and shortcodes the CMS can't render yet with the entries that use them, and each active plugin marked as ported or not.
 
+The CMS has no post passwords. A published post WordPress protects with a password is imported as private, so it gets no public page, and the report lists it. Its readers need accounts, or a signed link to the post.
+
 ## The public site
 
 `cargo run -- serve` serves imported entries on the URLs WordPress used, so links and search rankings carry over:

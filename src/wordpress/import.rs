@@ -24,6 +24,9 @@ pub struct Report {
     pub unknown_taxonomies: BTreeMap<String, usize>,
     /// Meta keys copied into `entries.fields` because no column maps them yet.
     pub unmapped_meta_keys: BTreeMap<String, usize>,
+    /// Published entries WordPress protected with a password, imported as private.
+    /// The CMS has no post passwords: share them with signed links, or give their readers accounts.
+    pub password_protected: BTreeMap<i64, String>,
     pub blocks: BTreeMap<String, Usage>,
     pub shortcodes: BTreeMap<String, Usage>,
     pub plugins: Vec<PluginStatus>,
@@ -264,12 +267,20 @@ async fn import_entries<'a>(
             }
         }
 
+        // A post password lets anyone who has it read the post, which the CMS
+        // replaces with logged-in access and signed links, so the post stays private.
+        let status = if post.post_status == "publish" && !post.post_password.is_empty() {
+            report.password_protected.insert(post.id, post.post_title.clone());
+            "private"
+        } else {
+            post.post_status.as_str()
+        };
         let published = datetime(&post.post_date_gmt);
         let modified = datetime(&post.post_modified_gmt);
         rows.push(values! {
             id: post.id,
             "type": post.post_type.as_str(),
-            status: post.post_status.as_str(),
+            status: status,
             slug: post.post_name.as_str(),
             path: paths.get(&post.id).cloned(),
             title: post.post_title.as_str(),

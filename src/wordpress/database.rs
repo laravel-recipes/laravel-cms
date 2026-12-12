@@ -118,7 +118,7 @@ impl Source {
     async fn posts(&self) -> laravel::Result<Vec<WpPost>> {
         let sql = format!(
             "SELECT CAST(ID AS SIGNED) AS id, post_type, post_status, post_name, post_title, post_content,
-                    post_excerpt, CAST(post_author AS SIGNED) AS post_author, CAST(post_parent AS SIGNED) AS post_parent,
+                    post_excerpt, post_password, CAST(post_author AS SIGNED) AS post_author, CAST(post_parent AS SIGNED) AS post_parent,
                     CAST(menu_order AS SIGNED) AS menu_order, post_mime_type,
                     CAST(post_date_gmt AS CHAR) AS post_date_gmt, CAST(post_modified_gmt AS CHAR) AS post_modified_gmt
              FROM {} WHERE post_status <> 'auto-draft' ORDER BY ID",
