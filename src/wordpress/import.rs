@@ -9,6 +9,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::permalink::Permalinks;
 use super::scan;
 use super::snapshot::{Comment, Media, Menu, MenuItem, Redirect, Snapshot, Term, User, WpMeta, WpPost};
 
@@ -121,7 +122,7 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
         }
     }
 
-    import_entries(&entries, &meta_of, &snapshot.options, &mut report).await?;
+    import_entries(&entries, &meta_of, &Permalinks::new(&snapshot), &mut report).await?;
     let entry_ids: BTreeSet<i64> = entries.iter().map(|p| p.id).collect();
     import_revisions(&revisions, &entry_ids, &mut report).await?;
     import_media(&snapshot.media, &mut report).await?;
@@ -224,10 +225,10 @@ async fn import_users(users: &[User], report: &mut Report) -> laravel::Result<()
 async fn import_entries<'a>(
     entries: &[&WpPost],
     meta_of: &impl Fn(i64) -> &'a Vec<WpMeta>,
-    options: &HashMap<String, String>,
+    permalinks: &Permalinks<'_>,
     report: &mut Report,
 ) -> laravel::Result<()> {
-    let paths = paths(entries, options, report);
+    let paths = paths(entries, permalinks, report);
     let mut rows = Vec::new();
     for post in entries {
         let mut seo_title = None;
@@ -336,23 +337,16 @@ async fn import_entries<'a>(
 }
 
 /// The URL path of each public entry, as WordPress would answer it: a page's
-/// parents' slugs then its own, and a post's slug when permalinks are `/%postname%/`.
-fn paths(entries: &[&WpPost], options: &HashMap<String, String>, report: &mut Report) -> HashMap<i64, String> {
+/// parents' slugs then its own, and a post's permalink.
+fn paths(entries: &[&WpPost], permalinks: &Permalinks<'_>, report: &mut Report) -> HashMap<i64, String> {
     let public = |p: &WpPost| matches!(p.post_status.as_str(), "publish" | "private" | "future");
     let pages: HashMap<i64, &WpPost> = entries
         .iter()
         .filter(|p| p.post_type == "page")
         .map(|p| (p.id, *p))
         .collect();
-    let structure = options.get("permalink_structure").map(String::as_str).unwrap_or("");
-    let posts_by_slug = structure == "/%postname%/";
-    if !posts_by_slug && entries.iter().any(|p| p.post_type == "post") {
-        report.notes.push(format!(
-            "The permalink structure `{structure}` isn't supported yet, so posts have no path"
-        ));
-    }
-
     let mut paths = HashMap::new();
+    let mut without_path = 0;
     for post in entries.iter().filter(|p| public(p) && !p.post_name.is_empty()) {
         match post.post_type.as_str() {
             "page" => {
@@ -365,11 +359,19 @@ fn paths(entries: &[&WpPost], options: &HashMap<String, String>, report: &mut Re
                 slugs.reverse();
                 paths.insert(post.id, slugs.join("/"));
             }
-            "post" if posts_by_slug => {
-                paths.insert(post.id, post.post_name.clone());
-            }
+            "post" => match permalinks.post(post) {
+                Some(path) => {
+                    paths.insert(post.id, path);
+                }
+                None => without_path += 1,
+            },
             _ => {}
         }
+    }
+    if without_path > 0 {
+        report.notes.push(format!(
+            "{without_path} posts have no path: the site uses plain permalinks (`?p=123`), or a permalink tag the importer doesn't know"
+        ));
     }
     paths
 }

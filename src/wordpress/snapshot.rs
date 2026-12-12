@@ -36,6 +36,8 @@ pub struct User {
     pub login: String,
     pub name: String,
     pub email: String,
+    /// The URL-safe name WordPress puts in author permalinks.
+    pub nicename: String,
     /// WordPress's password hash, when the reader can see it.
     pub password: Option<String>,
     /// Dates are WordPress's UTC `YYYY-MM-DD HH:MM:SS`, or empty.
@@ -43,7 +45,7 @@ pub struct User {
     pub role: String,
 }
 
-#[derive(db::FromRow)]
+#[derive(db::FromRow, Default)]
 pub struct WpPost {
     pub id: i64,
     pub post_type: String,
@@ -59,6 +61,10 @@ pub struct WpPost {
     pub menu_order: i64,
     pub post_mime_type: String,
     pub post_date_gmt: String,
+    /// The date in the site's time zone, which permalinks use.
+    pub post_date: String,
+    /// The post's permalink with `%postname%` left in, when the reader sees it.
+    pub permalink_template: Option<String>,
     pub post_modified_gmt: String,
 }
 

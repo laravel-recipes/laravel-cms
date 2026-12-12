@@ -53,6 +53,8 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 | Redirection plugin's URL rules | `redirects` |
 | any other post meta | `entries.fields` (JSON), listed in the report |
 
+A page's `path` is its parents' slugs and its own. A post's is its permalink, built as WordPress's `get_permalink` builds it from the permalink structure: every core tag (`%year%`, `%monthnum%`, `%day%`, `%hour%`, `%minute%`, `%second%`, `%postname%`, `%post_id%`, `%category%`, `%author%`) works, with dates in the site's time zone and the category with the lowest ID. Over REST, each post's own permalink template is used, which includes what plugins change, such as a primary category. Posts get no path under plain permalinks (`?p=123`) or a tag a plugin adds, and the report says how many.
+
 ## The report
 
 The report is the porting worklist: content types without a template, unknown taxonomies, meta keys kept in `fields`, blocks and shortcodes the CMS can't render yet with the entries that use them, and each active plugin marked as ported or not.

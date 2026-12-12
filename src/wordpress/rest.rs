@@ -297,6 +297,7 @@ impl Site {
                 login: text(&user["username"]),
                 name: text(&user["name"]),
                 email: text(&user["email"]),
+                nicename: text(&user["slug"]),
                 password: None,
                 registered: gmt(&Value::from(
                     text(&user["registered_date"]).chars().take(19).collect::<String>(),
@@ -397,6 +398,8 @@ fn wp_post(post: &Value, kind: &str, status: &str, parent: i64) -> WpPost {
         menu_order: int(&post["menu_order"]),
         post_mime_type: String::new(),
         post_date_gmt: gmt(&post["date_gmt"]),
+        post_date: text(&post["date"]),
+        permalink_template: post["permalink_template"].as_str().map(str::to_owned),
         post_modified_gmt: gmt(&post["modified_gmt"]),
     }
 }

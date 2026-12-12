@@ -89,7 +89,7 @@ impl Source {
 
     async fn users(&self) -> laravel::Result<Vec<User>> {
         let sql = format!(
-            "SELECT CAST(u.ID AS SIGNED), u.user_login, u.display_name, u.user_email, u.user_pass,
+            "SELECT CAST(u.ID AS SIGNED), u.user_login, u.display_name, u.user_email, u.user_nicename, u.user_pass,
                     CAST(u.user_registered AS CHAR), CAST(COALESCE(m.meta_value, '') AS CHAR)
              FROM {users} u LEFT JOIN {usermeta} m ON m.user_id = u.ID AND m.meta_key = '{prefix}capabilities'",
             users = self.table("users"),
@@ -99,15 +99,16 @@ impl Source {
         let rows = self
             .wp
             .query(AssertSqlSafe(sql))
-            .select_as::<(i64, String, String, String, String, String, String)>()
+            .select_as::<(i64, String, String, String, String, String, String, String)>()
             .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, login, name, email, password, registered, caps)| User {
+            .map(|(id, login, name, email, nicename, password, registered, caps)| User {
                 id,
                 login,
                 name,
                 email,
+                nicename,
                 password: Some(password),
                 registered,
                 role: role(&caps),
@@ -120,7 +121,8 @@ impl Source {
             "SELECT CAST(ID AS SIGNED) AS id, post_type, post_status, post_name, post_title, post_content,
                     post_excerpt, post_password, CAST(post_author AS SIGNED) AS post_author, CAST(post_parent AS SIGNED) AS post_parent,
                     CAST(menu_order AS SIGNED) AS menu_order, post_mime_type,
-                    CAST(post_date_gmt AS CHAR) AS post_date_gmt, CAST(post_modified_gmt AS CHAR) AS post_modified_gmt
+                    CAST(post_date_gmt AS CHAR) AS post_date_gmt, CAST(post_date AS CHAR) AS post_date,
+                    CAST(NULL AS CHAR) AS permalink_template, CAST(post_modified_gmt AS CHAR) AS post_modified_gmt
              FROM {} WHERE post_status <> 'auto-draft' ORDER BY ID",
             self.table("posts")
         );
