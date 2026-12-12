@@ -1,3 +1,4 @@
+use laravel::http::middleware::ValidateSignature;
 use laravel::prelude::*;
 
 use crate::http::handlers::entries;
@@ -6,6 +7,11 @@ use crate::http::handlers::entries;
 /// no session or CSRF cookies and the edge cache can keep them.
 pub fn routes(route: &mut Router) {
     route.get("/", entries::home);
+    // A signed link to an entry, such as a private one. WordPress slugs can't be
+    // `-`, so no imported URL starts with `/-/`.
+    route
+        .get("/-/shared/{entry}", entries::shared)
+        .middleware(ValidateSignature);
 
     // Every other URL belongs to the site's content, so entries answer them.
     route.fallback(entries::show);

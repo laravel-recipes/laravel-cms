@@ -57,7 +57,13 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 
 The report is the porting worklist: content types without a template, unknown taxonomies, meta keys kept in `fields`, blocks and shortcodes the CMS can't render yet with the entries that use them, and each active plugin marked as ported or not.
 
-The CMS has no post passwords. A published post WordPress protects with a password is imported as private, so it gets no public page, and the report lists it. Its readers need accounts, or a signed link to the post.
+The CMS has no post passwords. A published post WordPress protects with a password is imported as private, so it gets no public page, and the report lists it. Its readers need accounts, or a signed link to the post:
+
+```sh
+cargo run -- entries:share 42 --days 30
+```
+
+Anyone with the link can read the entry until it expires (7 days by default), without an account. Shared pages are rendered for each request and never cached, so a link stops working the moment it expires, and they tell search engines not to index them. A link can't be revoked before it expires, except by rotating `APP_KEY`, which ends every link at once.
 
 ## The public site
 

@@ -52,6 +52,17 @@ impl Entry {
     }
 
     /// Every entry that answers on a public URL.
+    /// An entry someone may share with a signed link: published or private, with a URL.
+    pub async fn shareable(id: i64) -> laravel::Result<Option<Self>> {
+        db::query!(
+            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, published_at
+             FROM entries WHERE id = {id} AND status IN ('publish', 'private') AND path IS NOT NULL"
+        )
+        .select_one_as()
+        .await
+    }
+
     pub async fn public() -> laravel::Result<Vec<Self>> {
         db::query!(
             "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,

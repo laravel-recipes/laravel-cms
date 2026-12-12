@@ -48,6 +48,27 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
     Ok(respond(pages::entry(&site, entry).await?))
 }
 
+/// An entry, private ones included, for someone holding a signed link to it.
+/// The route checks the signature and its expiry. The page is rendered for each
+/// request and never cached, so a link stops working the moment it expires.
+pub async fn shared(Params(id): Params<i64>) -> laravel::Result<Response> {
+    let site = Site::load().await?;
+    let page = match Entry::shareable(id).await? {
+        Some(mut entry) => {
+            entry.seo_noindex = true;
+            pages::entry(&site, entry).await?
+        }
+        None => pages::not_found(&site).await?,
+    };
+    Ok(Html::raw(page.html)
+        .into_response()
+        .with_status(page.status)
+        .with_header("cache-control", "private, no-store")
+        .with_header("x-robots-tag", "noindex, nofollow")
+        // Links on the page mustn't hand the signed URL to other sites.
+        .with_header("referrer-policy", "no-referrer"))
+}
+
 fn respond(page: Page) -> Response {
     let mut response = Html::raw(page.html)
         .into_response()

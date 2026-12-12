@@ -3,8 +3,8 @@ use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-/// A small imported site: a static front page, a page with a child, a draft, and
-/// a page that uses a plugin's shortcode.
+/// A small imported site: a static front page, a page with a child, a draft, a
+/// private page, and a page that uses a plugin's shortcode.
 async fn seed() -> laravel::Result<()> {
     for (key, value) in [
         ("blogname", "Acme Plumbing"),
@@ -51,6 +51,7 @@ async fn seed() -> laravel::Result<()> {
             None,
         ),
         (3, "draft", None, None, "<p>Secret.</p>", None),
+        (8, "private", Some("pricing"), None, "<p>Client pricing.</p>", None),
     ] {
         let title = format!("Entry {id}");
         db::table("entries")
@@ -99,6 +100,44 @@ async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Re
 
     app.get("/draft/").await.assert_status(404);
     app.get("/team/").await.assert_status(404).assert_see("Page not found");
+    Ok(())
+}
+
+#[laravel::test]
+async fn private_entries_open_only_through_an_unexpired_signed_link(app: Application) -> laravel::Result<()> {
+    use laravel::time::ToSpan;
+    seed().await?;
+    let path = |url: String| {
+        url.split_once("://")
+            .and_then(|(_, rest)| rest.find('/').map(|i| rest[i..].to_owned()))
+            .unwrap()
+    };
+
+    app.get("/pricing/")
+        .await
+        .assert_status(404)
+        .assert_dont_see("Client pricing.");
+    let link = path(laravel::url::temporary_signed_route(
+        app::http::handlers::entries::shared,
+        7.days(),
+        8,
+    )?);
+    app.get(&link)
+        .await
+        .assert_ok()
+        .assert_see("Client pricing.")
+        .assert_see(r#"name="robots" content="noindex, nofollow""#)
+        .assert_header("cache-control", "private, no-store")
+        .assert_header_missing("set-cookie");
+
+    app.get("/-/shared/8").await.assert_status(403);
+    app.get(link.replace("/shared/8", "/shared/5")).await.assert_status(403);
+    let expired = path(laravel::url::temporary_signed_route(
+        app::http::handlers::entries::shared,
+        laravel::time::Timestamp::UNIX_EPOCH,
+        8,
+    )?);
+    app.get(&expired).await.assert_status(403);
     Ok(())
 }
 

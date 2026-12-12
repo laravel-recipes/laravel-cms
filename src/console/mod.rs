@@ -1,3 +1,4 @@
+mod entries;
 mod import;
 mod inspire;
 mod pages;
