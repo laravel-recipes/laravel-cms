@@ -4,7 +4,7 @@
  * read about its block in a `wp` attribute, which `blocks.ts` writes back.
  */
 
-import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core';
+import { Extension, type JSONContent, Mark, Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
@@ -119,6 +119,56 @@ const formats = ['sub', 'sup', 'kbd'].map((tag) =>
     }),
 );
 
+/** The blocks the inserter adds, with the titles and search keywords WordPress gives them. */
+export const insertable: { title: string; keywords: string[]; content: JSONContent }[] = [
+    { title: 'Paragraph', keywords: ['text'], content: { type: 'paragraph' } },
+    { title: 'Heading', keywords: ['title', 'subtitle'], content: { type: 'heading', attrs: { level: 2 } } },
+    {
+        title: 'List',
+        keywords: ['bullet list', 'ordered list', 'numbered list'],
+        content: { type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] },
+    },
+    {
+        title: 'Quote',
+        keywords: ['blockquote', 'cite'],
+        content: { type: 'blockquote', content: [{ type: 'paragraph' }] },
+    },
+    { title: 'Code', keywords: [], content: { type: 'codeBlock' } },
+    { title: 'Separator', keywords: ['horizontal-line', 'hr', 'divider'], content: { type: 'horizontalRule' } },
+    { title: 'Image', keywords: ['img', 'photo', 'picture'], content: { type: 'wpImage' } },
+];
+
+declare module '@tiptap/core' {
+    interface Commands<ReturnType> {
+        inserter: {
+            /** Adds a block after the current one, or in place of it when it's an empty paragraph. */
+            insertBlock: (content: JSONContent) => ReturnType;
+        };
+    }
+}
+
+const Inserter = Extension.create({
+    name: 'inserter',
+    addCommands() {
+        return {
+            insertBlock:
+                (content) =>
+                ({ state, commands }) => {
+                    const { selection } = state;
+                    const { $from } = selection;
+                    // A selected block or a gap between blocks: add it right there.
+                    if ($from.depth === 0) {
+                        return commands.insertContentAt(selection.to, content);
+                    }
+                    const block = $from.node(1);
+                    const range = { from: $from.before(1), to: $from.after(1) };
+                    const empty = block.type.name === 'paragraph' && block.content.size === 0;
+                    return commands.insertContentAt(empty ? range : range.to, content);
+                },
+        };
+    },
+});
+
 export const extensions = [
     StarterKit.configure({
         // WordPress's formats: no underline, and links without the attributes Tiptap adds.
@@ -129,6 +179,7 @@ export const extensions = [
     }),
     ...formats,
     Wp,
+    Inserter,
     Image,
     Locked,
 ];

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getSchema } from '@tiptap/core';
+import { Editor, getSchema } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { describe, expect, test } from 'vite-plus/test';
 import { toContent, toDocument } from './blocks';
-import { extensions } from './extensions';
+import { extensions, insertable } from './extensions';
 
 const schema = getSchema(extensions);
 const roundTrip = (content: string) => toContent(schema.nodeFromJSON(toDocument(content, schema)));
@@ -149,4 +149,30 @@ test("WordPress's text formats open as editable in paragraphs and captions, and 
             .marks.map((mark) => mark.type.name),
     ).toEqual(['sub']);
     expect(roundTrip(content)).toBe(content);
+});
+
+test('the inserter adds a block after the current one, or in place of an empty paragraph', () => {
+    const gallery =
+        '<!-- wp:gallery {"ids":[1,2]} -->\n<figure class="wp-block-gallery"></figure>\n<!-- /wp:gallery -->';
+    const editor = new Editor({
+        extensions,
+        content: toDocument(`${gallery}\n\n<!-- wp:paragraph -->\n<p></p>\n<!-- /wp:paragraph -->`, schema),
+    });
+    const block = (title: string) => insertable.find((b) => b.title === title)!.content;
+
+    // A heading after the selected locked block, then a list in place of the empty paragraph.
+    editor.chain().setNodeSelection(0).insertBlock(block('Heading')).insertContent('Next').run();
+    editor
+        .chain()
+        .setTextSelection(editor.state.doc.content.size - 1)
+        .insertBlock(block('List'))
+        .insertContent('One')
+        .run();
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(toContent(editor.state.doc)).toBe(
+        `${gallery}\n\n` +
+            '<!-- wp:heading -->\n<h2 class="wp-block-heading">Next</h2>\n<!-- /wp:heading -->\n\n' +
+            '<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>One</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->',
+    );
+    editor.destroy();
 });

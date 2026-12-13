@@ -8,10 +8,10 @@ import {
     useEditor,
     useEditorState,
 } from '@tiptap/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { toContent, toDocument } from './blocks';
-import { Image, Locked, extensions } from './extensions';
+import { Image, Locked, extensions, insertable } from './extensions';
 
 /**
  * The MIT block editor: edits paragraphs, headings, lists, quotes, separators,
@@ -108,18 +108,14 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         ['Numbered', state.numbers, () => chain().toggleOrderedList().run()],
         ['Quote', state.quote, () => chain().toggleBlockquote().run()],
         ['Code', state.code, () => chain().toggleCodeBlock().run()],
-        ['Separator', false, () => chain().setHorizontalRule().run()],
     ];
-    // A new image block opens the media library at once.
-    if (canUpload) {
-        buttons.push(['Image', false, () => chain().insertContent({ type: 'wpImage' }).run()]);
-    }
     return (
         <div
             className="sticky top-0 z-10 flex flex-wrap gap-1 border-b border-[#19140035] bg-white px-3 py-2"
             role="toolbar"
             aria-label="Formatting"
         >
+            <BlockInserter editor={editor} canUpload={canUpload} />
             {buttons.map(([label, active, run]) => (
                 <button
                     key={label}
@@ -134,6 +130,126 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
                     {label}
                 </button>
             ))}
+        </div>
+    );
+}
+
+/**
+ * WordPress's block inserter: a searchable list of the blocks the editor edits.
+ * The chosen block goes after the current one, or replaces it when it's an
+ * empty paragraph. A new image block opens the media library at once.
+ */
+function BlockInserter({ editor, canUpload }: { editor: TiptapEditor; canUpload: boolean }) {
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState('');
+    const [active, setActive] = useState(0);
+    const panel = useRef<HTMLDivElement>(null);
+    const term = search.trim().toLowerCase();
+    const blocks = insertable.filter(
+        (block) =>
+            (canUpload || block.content.type !== 'wpImage') &&
+            [block.title, ...block.keywords].some((word) => word.toLowerCase().includes(term)),
+    );
+
+    useEffect(() => {
+        if (!open) return;
+        const outside = (event: MouseEvent) => {
+            if (!panel.current?.contains(event.target as globalThis.Node)) setOpen(false);
+        };
+        document.addEventListener('mousedown', outside);
+        return () => document.removeEventListener('mousedown', outside);
+    }, [open]);
+
+    const close = () => {
+        setOpen(false);
+        editor.commands.focus();
+    };
+    const insert = (index: number) => {
+        const block = blocks[index];
+        if (!block) return;
+        setOpen(false);
+        editor.chain().focus().insertBlock(block.content).scrollIntoView().run();
+    };
+    const keys = (event: React.KeyboardEvent) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            setActive((index) => (index + step + blocks.length) % Math.max(blocks.length, 1));
+        } else if (event.key === 'Enter') {
+            event.preventDefault();
+            insert(active);
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
+        }
+    };
+
+    return (
+        <div ref={panel} className="relative mr-1">
+            <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                    setSearch('');
+                    setActive(0);
+                    setOpen(!open);
+                }}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-label="Add block"
+                title="Add block"
+                className={`rounded-sm px-2 py-1 text-xs ${open ? 'bg-[#1b1b18] text-white' : 'border border-[#19140035] text-[#1b1b18] hover:bg-[#1b1b1810]'}`}
+            >
+                + Add block
+            </button>
+            {open && (
+                <div
+                    role="dialog"
+                    aria-label="Add block"
+                    className="absolute top-full left-0 z-20 mt-1 w-64 rounded-sm border border-[#19140035] bg-white p-2 shadow-lg"
+                >
+                    <input
+                        autoFocus
+                        type="search"
+                        value={search}
+                        onChange={(event) => {
+                            setSearch(event.target.value);
+                            setActive(0);
+                        }}
+                        onKeyDown={keys}
+                        placeholder="Search"
+                        aria-label="Search for a block"
+                        aria-controls="block-inserter-results"
+                        aria-activedescendant={blocks[active] ? `block-inserter-${blocks[active].title}` : undefined}
+                        className="mb-2 block w-full rounded-sm border border-[#19140035] px-2 py-1 text-sm"
+                    />
+                    {blocks.length ? (
+                        <ul
+                            id="block-inserter-results"
+                            role="listbox"
+                            aria-label="Blocks"
+                            className="max-h-72 overflow-y-auto"
+                        >
+                            {blocks.map((block, index) => (
+                                <li
+                                    key={block.title}
+                                    id={`block-inserter-${block.title}`}
+                                    role="option"
+                                    aria-selected={index === active}
+                                    onMouseEnter={() => setActive(index)}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onClick={() => insert(index)}
+                                    className={`cursor-pointer rounded-sm px-2 py-1.5 text-sm ${index === active ? 'bg-[#1b1b18] text-white' : 'text-[#1b1b18]'}`}
+                                >
+                                    {block.title}
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="px-2 py-1.5 text-sm text-[#706f6c]">No results found.</p>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
