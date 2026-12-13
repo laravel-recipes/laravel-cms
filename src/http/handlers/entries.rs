@@ -11,6 +11,9 @@ use crate::content::{Entry, Site};
 /// the edge may keep them for a day. Browsers revalidate every time.
 const PAGE_CACHE: &str = "public, max-age=0, s-maxage=86400";
 
+/// Search results change without a purge, so the edge keeps them briefly.
+const SEARCH_CACHE: &str = "public, max-age=0, s-maxage=300";
+
 /// Redirection's rules can change without a purge, so redirects are kept briefly.
 const REDIRECT_CACHE: &str = "public, max-age=0, s-maxage=300";
 
@@ -18,6 +21,10 @@ const REDIRECT_CACHE: &str = "public, max-age=0, s-maxage=300";
 /// answers WordPress's `?p=123` and `?page_id=45` URLs.
 pub async fn home(request: Request) -> laravel::Result<Response> {
     let query = request.uri().query().unwrap_or_default();
+    if let Some(terms) = param(query, "s") {
+        let page = param(query, "paged").and_then(|p| p.parse().ok()).unwrap_or(1);
+        return search(&terms, page).await;
+    }
     if let Some(response) = by_id(query).await? {
         return Ok(response);
     }
@@ -82,6 +89,18 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
     let requested = request.path();
     if let Some(redirect) = redirect(requested).await? {
         return Ok(redirect);
+    }
+    // WordPress's search URLs: `/search/term/` and `/page/2/?s=term`, each with later pages.
+    let query = request.uri().query().unwrap_or_default();
+    let searched = Regex::new(r"^/search/([^/]+)(?:/page/(\d+))?/?$").unwrap();
+    if let Some(found) = searched.captures(requested) {
+        let terms = param(&format!("s={}", &found[1]), "s").unwrap_or_default();
+        let page = found.get(2).and_then(|p| p.as_str().parse().ok()).unwrap_or(1);
+        return search(&terms, page).await;
+    }
+    let paged = Regex::new(r"^/page/(\d+)/?$").unwrap();
+    if let (Some(found), Some(terms)) = (paged.captures(requested), param(query, "s")) {
+        return search(&terms, found[1].parse().unwrap_or(1)).await;
     }
     // WordPress stores non-ASCII slugs with lowercase escapes, and browsers send
     // uppercase ones. Sending those to one URL keeps one copy at the edge, which
@@ -155,6 +174,27 @@ async fn loop_page(url: &str, query: &str) -> laravel::Result<Option<Response>> 
         return Ok(None);
     }
     Ok(Some(respond(pages::not_found(&Site::load().await?).await?)))
+}
+
+/// The first value of `key` in a query string, decoded.
+fn param(query: &str, key: &str) -> Option<String> {
+    form_urlencoded::parse(query.as_bytes())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+/// A page of search results. They render on each request, since the terms are
+/// the visitor's, and the edge keeps each for a few minutes.
+async fn search(terms: &str, page: u64) -> laravel::Result<Response> {
+    let site = Site::load().await?;
+    let page = match pages::search(&site, terms.trim(), page.max(1)).await? {
+        Some(page) => page,
+        None => return Ok(respond(pages::not_found(&site).await?)),
+    };
+    Ok(Html::raw(page.html)
+        .into_response()
+        .with_status(page.status)
+        .with_header("cache-control", SEARCH_CACHE))
 }
 
 /// An entry, private ones included, for someone holding a signed link to it.

@@ -2205,6 +2205,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
+ "form_urlencoded",
  "hex",
  "hmac",
  "laravel-rust",

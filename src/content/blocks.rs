@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use regex::Regex;
 use serde::Serialize;
@@ -163,16 +163,37 @@ struct CommentRow {
 }
 
 impl BlockData {
-    pub async fn load(site: &Site) -> laravel::Result<Self> {
+    /// The site's content, with every published post and page, or only those in
+    /// `only`, such as the results of a search, which renders on each request.
+    pub async fn load(site: &Site, only: Option<&[i64]>) -> laravel::Result<Self> {
         let recent_comments = RECENT_COMMENTS;
-        let listed: Vec<ListedRow> = db::query!(
-            "SELECT id, type, parent_id, menu_order, path, title, excerpt, content, author_id, featured_media_id,
-                    published_at
-             FROM entries WHERE type IN ('post', 'page') AND status = 'publish' AND path IS NOT NULL
-             ORDER BY published_at DESC, id DESC"
-        )
-        .select_as()
-        .await?;
+        let listed: Vec<ListedRow> = match only {
+            Some([]) => Vec::new(),
+            _ => {
+                db::table("entries")
+                    .select([
+                        "id",
+                        "type",
+                        "parent_id",
+                        "menu_order",
+                        "path",
+                        "title",
+                        "excerpt",
+                        "content",
+                        "author_id",
+                        "featured_media_id",
+                        "published_at",
+                    ])
+                    .filter(col("type").is_in(["post", "page"]))
+                    .filter(col("status").eq("publish"))
+                    .filter(!col("path").is_null())
+                    .when_some(only, |query, ids| query.filter(col("id").is_in(ids.to_vec())))
+                    .order_by(col("published_at").desc())
+                    .order_by(col("id").desc())
+                    .get()
+                    .await?
+            }
+        };
         let featured: Vec<Media> = db::query!(
             "SELECT id, file, alt, width, height FROM media WHERE id IN (
                 SELECT featured_media_id FROM entries WHERE status = 'publish' AND featured_media_id IS NOT NULL)"

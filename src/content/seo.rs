@@ -19,6 +19,8 @@ pub struct Vars<'a> {
     pub term_description: Option<&'a str>,
     /// Which page of a list this is, and of how many.
     pub page: Option<(usize, usize)>,
+    /// What a search page searched for.
+    pub searchphrase: Option<&'a str>,
 }
 
 pub fn fill(template: &str, vars: &Vars<'_>) -> String {
@@ -36,6 +38,7 @@ pub fn fill(template: &str, vars: &Vars<'_>) -> String {
         ("term_title", vars.term_title.unwrap_or_default()),
         ("term_description", vars.term_description.unwrap_or_default()),
         ("page", page.as_str()),
+        ("searchphrase", vars.searchphrase.unwrap_or_default()),
     ]
     .into_iter()
     .collect();
@@ -91,6 +94,7 @@ mod tests {
             term_title: None,
             term_description: None,
             page: None,
+            searchphrase: None,
         }
     }
 

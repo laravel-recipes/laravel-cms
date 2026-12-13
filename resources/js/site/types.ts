@@ -61,6 +61,22 @@ export interface ArchiveProps {
     older: string | null;
 }
 
+/** A page of search results. */
+export interface SearchProps {
+    head: Head;
+    site: Site;
+    query: string;
+    /** The IDs of the results on this page, which `BlockData` has. */
+    posts: number[];
+    total: number;
+    previous: string | null;
+    next: string | null;
+}
+
+export interface SearchLayoutProps extends Omit<SearchProps, 'posts'> {
+    posts: Listed[];
+}
+
 export interface ArchiveLayoutProps extends Omit<ArchiveProps, 'posts'> {
     posts: Listed[];
     data: BlockData;
@@ -155,6 +171,7 @@ export interface TermLink {
 export type PageRequest =
     | { path: string; page: 'entry'; props: EntryProps }
     | { path: string; page: 'archive'; props: ArchiveProps }
+    | { path: string; page: 'search'; props: SearchProps }
     | { path: string; page: 'not_found'; props: NotFoundProps };
 
 export interface PageResult {

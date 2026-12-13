@@ -1,3 +1,4 @@
+import SearchForm from '../components/SearchForm';
 import SiteLayout from '../layouts/SiteLayout';
 import type { BlockData, NotFoundProps } from '../types';
 
@@ -10,6 +11,7 @@ export default function NotFound({ head, site, data }: NotFoundProps & { data: B
             <p>
                 The page you were looking for isn't here. Try the <a href="/">home page</a>.
             </p>
+            <SearchForm />
             {latest.length > 0 && (
                 <section className="recent-posts">
                     <h2>Latest posts</h2>

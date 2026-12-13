@@ -360,6 +360,40 @@ body .wp-block-gallery {
 .page-numbers.current {
     font-weight: 700;
 }
+/* Search: the layouts' form and the Search block. */
+.search-form,
+.wp-block-search__inside-wrapper {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+.wp-block-search__inside-wrapper {
+    margin-top: 4px;
+}
+.search-form input,
+.wp-block-search__input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font: inherit;
+}
+.search-form button,
+.wp-block-search__button {
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+}
+.wp-block-search__button.has-icon {
+    display: flex;
+    align-items: center;
+    fill: currentColor;
+}
 .screen-reader-text {
     position: absolute;
     width: 1px;

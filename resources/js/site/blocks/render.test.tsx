@@ -232,3 +232,17 @@ test('a Query Loop renders its posts a page at a time, in the markup WordPress 7
         render(content.replace('"category":[2,1]', '"category":[3]'), { data, entry }).html.replace(/<[^>]*>/g, ''),
     ).toBe('None.');
 });
+
+test('the Search block renders the form WordPress 7.2 gives, numbering its inputs on each page from 1', async () => {
+    await import('./dynamic');
+    // Expected output from WordPress 7.2, with its action made relative and its IDs counted from 1.
+    const content =
+        '<!-- wp:search {"label":"Search","buttonText":"Search"} /--><!-- wp:search {"label":"Find","showLabel":false,"placeholder":"Search posts…","buttonText":"Go","buttonPosition":"button-inside"} /--><!-- wp:search {"label":"Search","buttonText":"Search","buttonPosition":"no-button"} /-->';
+    const expected =
+        '<form role="search" method="get" action="/" class="wp-block-search__button-outside wp-block-search__text-button wp-block-search" ><label class="wp-block-search__label" for="wp-block-search__input-1" >Search</label><div class="wp-block-search__inside-wrapper" ><input class="wp-block-search__input" id="wp-block-search__input-1" placeholder="" value="" type="search" name="s" required /><button aria-label="Search" class="wp-block-search__button wp-element-button" type="submit" >Search</button></div></form>' +
+        '<form role="search" method="get" action="/" class="wp-block-search__button-inside wp-block-search__text-button wp-block-search" ><label class="wp-block-search__label screen-reader-text" for="wp-block-search__input-2" >Find</label><div class="wp-block-search__inside-wrapper" ><input class="wp-block-search__input" id="wp-block-search__input-2" placeholder="Search posts…" value="" type="search" name="s" required /><button aria-label="Go" class="wp-block-search__button wp-element-button" type="submit" >Go</button></div></form>' +
+        '<form role="search" method="get" action="/" class="wp-block-search__no-button wp-block-search" ><label class="wp-block-search__label" for="wp-block-search__input-3" >Search</label><div class="wp-block-search__inside-wrapper" ><input class="wp-block-search__input" id="wp-block-search__input-3" placeholder="" value="" type="search" name="s" required /></div></form>';
+    expect(render(content).html).toBe(expected);
+    // A second render gives the same HTML, so an unchanged page isn't purged.
+    expect(render(content).html).toBe(expected);
+});

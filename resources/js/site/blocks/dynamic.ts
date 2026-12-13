@@ -506,3 +506,26 @@ function phpDate(format: string, iso: string): string {
     }
     return out;
 }
+
+const SEARCH_ICON =
+    '<svg class="search-icon" viewBox="0 0 24 24" width="24" height="24"><path d="M13 5c-3.3 0-6 2.7-6 6 0 1.4.5 2.7 1.3 3.7l-3.8 3.8 1.1 1.1 3.8-3.8c1 .8 2.3 1.3 3.7 1.3 3.3 0 6-2.7 6-6S16.3 5 13 5zm0 10.5c-2.5 0-4.5-2-4.5-4.5s2-4.5 4.5-4.5 4.5 2 4.5 4.5-2 4.5-4.5 4.5z"></path></svg>';
+
+// The Search block, as WordPress 7.2 renders it, sending `?s=` to the site's search page.
+register('core/search', ({ attrs, context }) => {
+    const id = `wp-block-search__input-${context.ids.next++}`;
+    const label = string(attrs.label, 'Search');
+    const buttonText = string(attrs.buttonText, 'Search');
+    const position = string(attrs.buttonPosition, 'button-outside');
+    const icon = flag(attrs.buttonUseIcon);
+    const button: string | false =
+        position === 'no-button' ? false : icon ? 'wp-block-search__icon-button' : 'wp-block-search__text-button';
+    const classes = [`wp-block-search__${position}`, button];
+    const labelClass = flag(attrs.showLabel, true)
+        ? 'wp-block-search__label'
+        : 'wp-block-search__label screen-reader-text';
+    let inner = `<input class="wp-block-search__input" id="${id}" placeholder="${esc(string(attrs.placeholder))}" value="" type="search" name="s" required />`;
+    if (button) {
+        inner += `<button aria-label="${esc(buttonText)}" class="wp-block-search__button${icon ? ' has-icon' : ''} wp-element-button" type="submit" >${icon ? SEARCH_ICON : buttonText}</button>`;
+    }
+    return `<form role="search" method="get" action="/" ${wrapper(attrs, 'search', classes)} ><label class="${labelClass}" for="${id}" >${label}</label><div class="wp-block-search__inside-wrapper" >${inner}</div></form>`;
+});

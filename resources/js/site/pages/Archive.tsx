@@ -1,6 +1,6 @@
 import { excerpt } from '../blocks/query';
 import SiteLayout from '../layouts/SiteLayout';
-import type { ArchiveLayoutProps } from '../types';
+import type { ArchiveLayoutProps, Listed } from '../types';
 
 /**
  * A list of posts: the front page or posts page when they show the latest posts,
@@ -24,30 +24,7 @@ export default function Archive({ head, site, posts, archive, newer, older }: Ar
             )}
             {posts.length === 0 && <p>Nothing has been published yet.</p>}
             {posts.map((post) => (
-                <article className={`entry-summary${post.featured ? ' has-image' : ''}`} key={post.id}>
-                    {post.featured && (
-                        <a className="entry-image" href={post.url} tabIndex={-1} aria-hidden="true">
-                            <img
-                                src={post.featured.url}
-                                alt=""
-                                width={post.featured.width ?? undefined}
-                                height={post.featured.height ?? undefined}
-                                loading="lazy"
-                            />
-                        </a>
-                    )}
-                    <div>
-                        <h2>
-                            <a href={post.url}>{post.title}</a>
-                        </h2>
-                        {post.date && (
-                            <p className="entry-date">
-                                <time dateTime={post.datetime ?? undefined}>{post.date}</time>
-                            </p>
-                        )}
-                        <p className="entry-excerpt" dangerouslySetInnerHTML={{ __html: excerpt(post, 30) }} />
-                    </div>
-                </article>
+                <Summary post={post} key={post.id} />
             ))}
             {(newer || older) && (
                 <nav className="pagination" aria-label="Posts">
@@ -64,5 +41,35 @@ export default function Archive({ head, site, posts, archive, newer, older }: Ar
                 </nav>
             )}
         </SiteLayout>
+    );
+}
+
+/** A post in a list: its image, title, date and excerpt. */
+export function Summary({ post }: { post: Listed }) {
+    return (
+        <article className={`entry-summary${post.featured ? ' has-image' : ''}`}>
+            {post.featured && (
+                <a className="entry-image" href={post.url} tabIndex={-1} aria-hidden="true">
+                    <img
+                        src={post.featured.url}
+                        alt=""
+                        width={post.featured.width ?? undefined}
+                        height={post.featured.height ?? undefined}
+                        loading="lazy"
+                    />
+                </a>
+            )}
+            <div>
+                <h2>
+                    <a href={post.url}>{post.title}</a>
+                </h2>
+                {post.date && (
+                    <p className="entry-date">
+                        <time dateTime={post.datetime ?? undefined}>{post.date}</time>
+                    </p>
+                )}
+                <p className="entry-excerpt" dangerouslySetInnerHTML={{ __html: excerpt(post, 30) }} />
+            </div>
+        </article>
     );
 }

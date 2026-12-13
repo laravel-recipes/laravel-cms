@@ -105,7 +105,7 @@ pub async fn refresh() -> laravel::Result<Refresh> {
     let mut pages = BTreeMap::new();
     for (path, mut page) in paths
         .into_iter()
-        .zip(draw(&site, drafts.into_values().collect()).await?)
+        .zip(draw(&site, drafts.into_values().collect(), None).await?)
     {
         // A Query Loop's other pages are stored on the page's URL with their query string.
         for (query, variant) in std::mem::take(&mut page.variants) {
@@ -282,12 +282,13 @@ struct Variant {
 }
 
 /// Renders drafts to HTML with React, in one Node process for all of them.
-async fn draw(site: &Site, drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
+/// `only` limits the posts and pages sent with them, for a page drawn on each request.
+async fn draw(site: &Site, drafts: Vec<Draft>, only: Option<&[i64]>) -> laravel::Result<Vec<Page>> {
     if drafts.is_empty() {
         return Ok(Vec::new());
     }
     let input = json!({
-        "blocks": BlockData::load(site).await?,
+        "blocks": BlockData::load(site, only).await?,
         "pages": drafts.iter().map(|d| json!({ "path": "", "page": d.page, "props": d.props })).collect::<Vec<_>>(),
     });
     let result = Process::new(["node", RENDERER])
@@ -328,7 +329,7 @@ async fn draw(site: &Site, drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
 }
 
 async fn draw_one(site: &Site, draft: Draft) -> laravel::Result<Page> {
-    Ok(draw(site, vec![draft]).await?.remove(0))
+    Ok(draw(site, vec![draft], None).await?.remove(0))
 }
 
 /// The front page, rendered.
@@ -339,6 +340,55 @@ pub async fn home(site: &Site) -> laravel::Result<Page> {
 /// An entry's page, rendered.
 pub async fn entry(site: &Site, entry: Entry) -> laravel::Result<Page> {
     draw_one(site, entry_draft(site, entry).await?).await
+}
+
+/// A page of search results, rendered for each request, or `None` past the last
+/// page, which WordPress doesn't find. Blank terms list every entry, as in WordPress.
+pub async fn search(site: &Site, terms: &str, page: u64) -> laravel::Result<Option<Page>> {
+    let found = crate::models::Entry::search(terms)
+        .paginate(site.posts_per_page as u64)
+        .page(page)
+        .await?;
+    let pages = found.last_page();
+    if page > pages {
+        return Ok(None);
+    }
+    let ids: Vec<i64> = found.items().iter().map(|entry| entry.id).collect();
+    let query: String = form_urlencoded::Serializer::new(String::new())
+        .append_pair("s", terms)
+        .finish();
+    let url = |page: u64| match (page, site.pretty) {
+        (1, _) => format!("/?{query}"),
+        (page, true) => format!("{}?{query}", site.path_url(&format!("page/{page}"))),
+        (page, false) => format!("/?{query}&paged={page}"),
+    };
+    let of = usize::try_from(pages).unwrap_or(1);
+    let vars = seo::Vars {
+        searchphrase: Some(terms),
+        page: Some((usize::try_from(page).unwrap_or(1), of)),
+        ..vars(site, terms)
+    };
+    // Yoast's default when the site has no template of its own.
+    let template = site.seo.get("seo_title_search").map_or(
+        "You searched for %%searchphrase%% %%page%% %%sep%% %%sitename%%",
+        String::as_str,
+    );
+    let head = Head {
+        title: seo::fill(template, &vars),
+        description: None,
+        canonical: None,
+        noindex: true,
+    };
+    let draft = Draft::new(
+        200,
+        "search",
+        json!({
+            "head": head, "site": site, "query": terms, "posts": ids, "total": found.total(),
+            "previous": (page > 1).then(|| url(page - 1)),
+            "next": (page < pages).then(|| url(page + 1)),
+        }),
+    )?;
+    Ok(Some(draw(site, vec![draft], Some(&ids)).await?.remove(0)))
 }
 
 /// The page for URLs with nothing on them, as last rendered.
@@ -506,6 +556,7 @@ fn vars<'a>(site: &'a Site, title: &'a str) -> seo::Vars<'a> {
         term_title: None,
         term_description: None,
         page: None,
+        searchphrase: None,
     }
 }
 

@@ -136,6 +136,9 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
     // While WordPress is live it owns the content, so a page deleted there
     // must stop being served here too.
     prune("entries", &entry_ids, &mut report).await?;
+    // The import writes rows directly, so a search engine with its own index
+    // hears about them here. The `database` engine reads the table and skips this.
+    laravel::search::sync(crate::models::Entry::query()).await?;
     prune("media", &snapshot.media.iter().map(|m| m.id).collect(), &mut report).await?;
     prune(
         "menu_items",
@@ -181,6 +184,7 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
         ("title-tax-category", "seo_title_category"),
         ("title-tax-post_tag", "seo_title_post_tag"),
         ("title-archive-wpseo", "seo_title_date"),
+        ("title-search-wpseo", "seo_title_search"),
         ("metadesc-tax-category", "seo_description_category"),
         ("metadesc-tax-post_tag", "seo_description_post_tag"),
         ("metadesc-archive-wpseo", "seo_description_date"),
@@ -686,8 +690,13 @@ async fn prune(table: &'static str, kept: &BTreeSet<i64>, report: &mut Report) -
         .map(|row| row.id)
         .filter(|id| !kept.contains(id))
         .collect();
-    for id in &stale {
-        db::table(table).filter(db::col("id").eq(*id)).delete().await?;
+    if table == "entries" {
+        // Deleting through the model takes the entries out of the search index too.
+        crate::models::Entry::destroy(stale.iter().copied()).await?;
+    } else {
+        for id in &stale {
+            db::table(table).filter(db::col("id").eq(*id)).delete().await?;
+        }
     }
     if !stale.is_empty() {
         report.removed.insert(table, stale.len());

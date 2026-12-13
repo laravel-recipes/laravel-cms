@@ -15,6 +15,7 @@ import Archive from './pages/Archive';
 import NotFound from './pages/NotFound';
 import Page from './pages/Page';
 import Post from './pages/Post';
+import Search from './pages/Search';
 import type { BlockData, EntryLayoutProps, EntryProps, Listed, PageRequest, PageResult } from './types';
 
 /**
@@ -53,6 +54,15 @@ export function renderPage(request: PageRequest, data: BlockData): PageResult {
             return {
                 path: request.path,
                 html: html(<Archive {...request.props} posts={posts} data={data} />),
+                unrendered: [],
+                variants: [],
+            };
+        }
+        case 'search': {
+            const posts = request.props.posts.map((id) => listed(data, id)).filter((p): p is Listed => p !== null);
+            return {
+                path: request.path,
+                html: html(<Search {...request.props} posts={posts} />),
                 unrendered: [],
                 variants: [],
             };

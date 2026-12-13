@@ -45,6 +45,8 @@ export interface BlockContext {
     pageOf: Record<string, number>;
     /** Each paginated Query Loop's parameter and number of pages, so the renderer can draw its other pages. */
     paginated: Map<string, number>;
+    /** Counts IDs handed out on this page, as WordPress's wp_unique_id does, so each render is the same. */
+    ids: { next: number };
 }
 
 export interface QueryPage {
@@ -106,6 +108,7 @@ export function render(
         pagination: null,
         pageOf: page.pageOf ?? {},
         paginated: page.paginated ?? new Map(),
+        ids: { next: 1 },
     };
     const html = parse(content)
         .map((block) => renderBlock(block, { unrendered, styles }, context))

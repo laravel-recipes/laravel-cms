@@ -309,6 +309,51 @@ async fn query_loop_pages_are_stored_and_served_as_their_own_pages(app: Applicat
 }
 
 #[laravel::test]
+async fn search_finds_published_entries_by_their_words(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    db::table("settings")
+        .upsert(
+            vec![values! { key: "posts_per_page", value: Value::from("1") }],
+            ["key"],
+            ["value"],
+        )
+        .await?;
+    db::table("entries")
+        .filter(db::col("id").eq(10))
+        .update(values! { content: "<p>Meet the plumbers on our team.</p>" })
+        .await?;
+
+    // Words match in any order, and the response sets no cookie, so the edge keeps it.
+    let first = app.get("/?s=plumbers+family").await;
+    first
+        .assert_ok()
+        .assert_header("cache-control", "public, max-age=0, s-maxage=300")
+        .assert_header_missing("set-cookie")
+        .assert_see("<title>You searched for plumbers family - Acme Plumbing</title>")
+        .assert_see(r#"name="robots" content="noindex"#)
+        .assert_see("/about/");
+    app.get("/?s=plumbers")
+        .await
+        .assert_ok()
+        .assert_see("2 results")
+        .assert_see("/page/2/?s=plumbers");
+    app.get("/page/2/?s=plumbers")
+        .await
+        .assert_ok()
+        .assert_see("Page 2 of 2");
+    app.get("/page/3/?s=plumbers").await.assert_status(404);
+    app.get("/search/plumbers/").await.assert_ok().assert_see("2 results");
+    // Drafts and private entries stay out of results.
+    app.get("/?s=pricing")
+        .await
+        .assert_ok()
+        .assert_see("0 results")
+        .assert_dont_see("/pricing/");
+    app.get("/?s=secret").await.assert_ok().assert_see("0 results");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 
