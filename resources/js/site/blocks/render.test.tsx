@@ -328,10 +328,29 @@ test('the Comment Template threads comments in the markup WordPress 7.2 gives', 
     // One that does has WordPress's form, posting to the CMS.
     const open = render(content, {
         data: emptyData(),
-        entry: { ...entry, respond: { action: '/-/comments', entry: 43, required: true } },
+        entry: { ...entry, respond: { action: '/-/comments', entry: 43, url: '/comment-blocks/', required: true } },
     }).html;
+    // While the entry takes comments, each comment has WordPress 7.2's reply link (as Yoast writes its URL).
+    const reply = (id: number, name: string) =>
+        `<div class="wp-block-comment-reply-link"><a rel="nofollow" class="comment-reply-link" href="#comment-${id}" data-commentid="${id}" data-postid="43" data-belowelement="comment-${id}" data-respondelement="respond" data-replyto="Reply to ${name}" aria-label="Reply to ${name}">Reply</a></div>`;
+    for (const [id, name] of [
+        [4, 'Ana'],
+        [5, 'Ben'],
+        [6, 'admin'],
+        [7, 'Cy'],
+    ] as const) {
+        expect(open).toContain(reply(id, name));
+    }
+    // Comments already at the deepest level take no replies.
+    const shallow = render(content, {
+        data: { ...emptyData(), comment_depth: 2 },
+        entry: { ...entry, respond: { action: '/-/comments', entry: 43, url: '/comment-blocks/', required: true } },
+    }).html;
+    expect(shallow).toContain(reply(4, 'Ana'));
+    expect(shallow).not.toContain(reply(5, 'Ben'));
+    expect(shallow).not.toContain(reply(6, 'admin'));
     expect(open).toContain(
-        '<div id="respond" class="comment-respond wp-block-post-comments-form"><h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3><form action="/-/comments" method="post" id="commentform" class="comment-form">',
+        '<div id="respond" class="comment-respond wp-block-post-comments-form"><h3 id="reply-title" class="comment-reply-title">Leave a Reply <small><a rel="nofollow" id="cancel-comment-reply-link" href="/comment-blocks/#respond" style="display:none;">Cancel reply</a></small></h3><form action="/-/comments" method="post" id="commentform" class="comment-form">',
     );
     expect(open).toContain('<input type="hidden" name="comment_post_ID" value="43" id="comment_post_ID" />');
     // Two levels deep, Ben's reply follows inside Ben's comment, at Ben's depth.

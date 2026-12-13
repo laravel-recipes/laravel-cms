@@ -542,7 +542,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     // Where its comment form posts, when it takes comments.
     let respond = entry
         .takes_comments(site)
-        .then(|| json!({ "action": "/-/comments", "entry": entry.id, "required": site.comments.require_name_email }));
+        .then(|| json!({ "action": "/-/comments", "entry": entry.id, "url": url, "required": site.comments.require_name_email }));
 
     let head = entry_head(site, &entry, None);
     let entry_date = entry.published_at.map(|at| site.date(at));

@@ -1,4 +1,4 @@
-import { commentForm } from '../blocks/comments';
+import { commentForm, replyLink } from '../blocks/comments';
 import SiteLayout from '../layouts/SiteLayout';
 import type { Comment, EntryLayoutProps } from '../types';
 
@@ -16,6 +16,7 @@ export default function Post({
     featured,
     comments,
     respond,
+    content,
     html,
     css,
     listed,
@@ -28,6 +29,8 @@ export default function Post({
     const index = data.posts.findIndex((post) => post.id === entry.id);
     const newer = index > 0 ? data.posts[index - 1] : null;
     const older = index >= 0 ? (data.posts[index + 1] ?? null) : null;
+    // Content with its own Comments block shows the comments and form there, so the layout doesn't repeat them.
+    const ownComments = !/<!-- wp:(?:core\/)?(?:comments|post-comments-form)[\s/]/.test(content);
 
     return (
         <SiteLayout head={head} site={site} css={css}>
@@ -83,19 +86,36 @@ export default function Post({
                     )}
                 </nav>
             )}
-            {comments.length > 0 && (
+            {ownComments && comments.length > 0 && (
                 <section className="comments" id="comments">
                     <h2>Comments</h2>
-                    <CommentList comments={comments} parent={null} />
+                    <CommentList
+                        comments={comments}
+                        parent={null}
+                        reply={respond ? { entry: entry.id, maxDepth: data.comment_depth } : null}
+                    />
                 </section>
             )}
-            {respond && <div className="comment-form" dangerouslySetInnerHTML={{ __html: commentForm(respond) }} />}
+            {ownComments && respond && (
+                <div className="comment-form" dangerouslySetInnerHTML={{ __html: commentForm(respond) }} />
+            )}
         </SiteLayout>
     );
 }
 
-/** Comments with `parent`, each with its replies nested below it. */
-function CommentList({ comments, parent }: { comments: Comment[]; parent: number | null }) {
+/**
+ * Comments with `parent`, each with its replies nested below it, and a link to
+ * reply to it when the entry takes comments (`reply`).
+ */
+function CommentList({
+    comments,
+    parent,
+    reply,
+}: {
+    comments: Comment[];
+    parent: number | null;
+    reply: { entry: number; maxDepth: number } | null;
+}) {
     const ids = new Set(comments.map((c) => c.id));
     const here = comments.filter((c) => (c.parent !== null && ids.has(c.parent) ? c.parent : null) === parent);
     if (here.length === 0) {
@@ -124,7 +144,15 @@ function CommentList({ comments, parent }: { comments: Comment[]; parent: number
                         </a>
                     </p>
                     <div className="comment-content" dangerouslySetInnerHTML={{ __html: comment.html }} />
-                    <CommentList comments={comments} parent={comment.id} />
+                    {reply && (
+                        <p
+                            className="reply"
+                            dangerouslySetInnerHTML={{
+                                __html: replyLink(comment, comments, reply.entry, reply.maxDepth),
+                            }}
+                        />
+                    )}
+                    <CommentList comments={comments} parent={comment.id} reply={reply} />
                 </li>
             ))}
         </ol>

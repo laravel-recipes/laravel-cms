@@ -3,9 +3,11 @@
  * from the approved comments of the page's entry.
  *
  * Public pages are static, so a few parts render nothing on purpose: avatars (a
- * request to Gravatar), edit links (they're for logged-in editors), and reply
- * links and pagination, which need replies and paged comments. The comment form
- * posts to the CMS without a cookie, so it has no box to remember the commenter.
+ * request to Gravatar), edit links (they're for logged-in editors), and
+ * pagination, which needs paged comments. The comment form posts to the CMS
+ * without a cookie, so it has no box to remember the commenter. Reply links move
+ * the form under their comment with `/comment-reply.js`, as WordPress's
+ * comment-reply script does, and point at the comment's anchor, as on sites with Yoast.
  */
 
 import type { Comment, Respond } from '../types';
@@ -137,6 +139,7 @@ register('core/comment-content', ({ attrs, context }) => {
 /**
  * WordPress's comment form, posting to the CMS. `classes` is its wrapper's class
  * attribute. Its hidden `trap` field catches bots, which fill in every field.
+ * The script it loads lets reply links move it and set the comment it answers.
  */
 export function commentForm(respond: Respond, classes = 'class="comment-respond"'): string {
     const star = respond.required ? ' <span class="required">*</span>' : '';
@@ -146,7 +149,7 @@ export function commentForm(respond: Respond, classes = 'class="comment-respond"
         : '';
     return (
         `<div id="respond" ${classes}>` +
-        '<h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3>' +
+        `<h3 id="reply-title" class="comment-reply-title">Leave a Reply <small><a rel="nofollow" id="cancel-comment-reply-link" href="${esc(respond.url)}#respond" style="display:none;">Cancel reply</a></small></h3>` +
         `<form action="${esc(respond.action)}" method="post" id="commentform" class="comment-form">` +
         `<p class="comment-notes"><span id="email-notes">Your email address will not be published.</span>${notes}</p>` +
         '<p class="comment-form-comment"><label for="comment">Comment <span class="required">*</span></label> <textarea id="comment" name="comment" cols="45" rows="8" maxlength="65525" required></textarea></p>' +
@@ -157,7 +160,8 @@ export function commentForm(respond: Respond, classes = 'class="comment-respond"
         '<p class="form-submit wp-block-button"><input name="submit" type="submit" id="submit" class="wp-block-button__link wp-element-button" value="Post Comment" /> ' +
         `<input type="hidden" name="comment_post_ID" value="${respond.entry}" id="comment_post_ID" />\n` +
         '<input type="hidden" name="comment_parent" id="comment_parent" value="0" />\n' +
-        '</p></form></div>'
+        '</p></form></div>' +
+        '<script src="/comment-reply.js" defer></script>'
     );
 }
 
@@ -169,11 +173,50 @@ register('core/post-comments-form', ({ attrs, context }) => {
         : '';
 });
 
+/**
+ * How deep a comment sits: 1 for a top-level one, counting its parents as
+ * WordPress's Comment Reply Link block does.
+ */
+function depthOf(comment: Comment, comments: Comment[]): number {
+    let depth = 1;
+    let parent = comment.parent;
+    while (parent !== null && depth <= comments.length) {
+        depth++;
+        parent = comments.find((c) => c.id === parent)?.parent ?? null;
+    }
+    return depth;
+}
+
+/**
+ * WordPress's reply link, which `/comment-reply.js` turns into moving the form
+ * under the comment. Like WordPress, it shows only while the entry takes comments
+ * and the comment isn't already at the deepest level replies may go.
+ */
+export function replyLink(comment: Comment, comments: Comment[], entryId: number, maxDepth: number): string {
+    if (depthOf(comment, comments) >= maxDepth) {
+        return '';
+    }
+    const replyTo = esc(`Reply to ${comment.author_name || 'Anonymous'}`);
+    return (
+        `<a rel="nofollow" class="comment-reply-link" href="#comment-${comment.id}" data-commentid="${comment.id}" ` +
+        `data-postid="${entryId}" data-belowelement="comment-${comment.id}" data-respondelement="respond" ` +
+        `data-replyto="${replyTo}" aria-label="${replyTo}">Reply</a>`
+    );
+}
+
+register('core/comment-reply-link', ({ attrs, context }) => {
+    const { comment, entry } = context;
+    if (!comment || !entry?.respond) {
+        return '';
+    }
+    const link = replyLink(comment, commentsOf(context), entry.id, context.data.comment_depth);
+    return link && `<div ${wrapper(attrs, 'comment-reply-link', [textAlign(attrs)])}>${link}</div>`;
+});
+
 // Parts that render nothing on static pages; see the top of this file.
 for (const name of [
     'core/comment-author-avatar',
     'core/comment-edit-link',
-    'core/comment-reply-link',
     'core/comments-pagination',
     'core/comments-pagination-previous',
     'core/comments-pagination-numbers',

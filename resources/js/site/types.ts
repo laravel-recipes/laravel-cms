@@ -38,6 +38,8 @@ export interface Comment {
 export interface Respond {
     action: string;
     entry: number;
+    /** The entry's URL, which the form's Cancel reply link returns to. */
+    url: string;
     /** Whether commenters must give their name and email. */
     required: boolean;
 }
