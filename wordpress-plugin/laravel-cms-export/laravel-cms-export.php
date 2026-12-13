@@ -34,6 +34,11 @@ add_action( 'rest_api_init', function () {
 					$options[ $name ] = (string) $value;
 				}
 			}
+			// Yoast SEO's separator and title templates, as WordPress stores them.
+			$titles = get_option( 'wpseo_titles' );
+			if ( is_array( $titles ) ) {
+				$options['wpseo_titles'] = serialize( $titles );
+			}
 
 			// Plugins' types the REST API doesn't show, such as Contact Form 7's
 			// forms, with how many posts each has, so the import report can list them.

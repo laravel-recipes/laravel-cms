@@ -173,6 +173,33 @@ async fn plain_permalink_sites_answer_by_id(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn yoast_title_templates_are_filled_with_the_sites_settings(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    for (key, value) in [
+        ("seo_separator", "sc-pipe"),
+        ("seo_title_page", "%%title%% %%page%% %%sep%% %%sitename%%"),
+    ] {
+        db::table("settings")
+            .insert(values! { key: key, value: Value::from(value) })
+            .await?;
+    }
+    db::table("entries")
+        .filter(db::col("id").eq(5))
+        .update(values! { seo_title: "About us %%sep%% %%sitename%%", seo_description: "%%sitedesc%%" })
+        .await?;
+
+    app.get("/about/")
+        .await
+        .assert_see("<title>About us | Acme Plumbing</title>")
+        .assert_dont_see("%%")
+        .assert_dont_see(r#"name="description""#);
+    app.get("/about/team/")
+        .await
+        .assert_see("<title>Entry 10 | Acme Plumbing</title>");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 

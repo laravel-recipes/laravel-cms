@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 use super::permalink::Permalinks;
 use super::scan;
 use super::snapshot::{Comment, Media, Menu, MenuItem, Redirect, Snapshot, Term, User, WpMeta, WpPost};
+use super::unserialize::{Php, unserialize};
 
 /// What an import did and what it couldn't handle: the worklist for porting a site.
 #[derive(Debug, Default, Serialize)]
@@ -161,7 +162,7 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
 }
 
 async fn import_settings(options: &HashMap<String, String>, report: &mut Report) -> laravel::Result<()> {
-    let rows: Vec<_> = SETTINGS
+    let mut rows: Vec<_> = SETTINGS
         .iter()
         .filter_map(|key| {
             options
@@ -169,6 +170,19 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
                 .map(|value| values! { key: *key, value: Value::from(value.as_str()) })
         })
         .collect();
+    // Yoast's separator and default templates, which entries' SEO titles use.
+    let titles = options.get("wpseo_titles").and_then(|titles| unserialize(titles));
+    for (yoast, key) in [
+        ("separator", "seo_separator"),
+        ("title-post", "seo_title_post"),
+        ("title-page", "seo_title_page"),
+        ("metadesc-post", "seo_description_post"),
+        ("metadesc-page", "seo_description_page"),
+    ] {
+        if let Some(value) = titles.as_ref().and_then(|t| t.get(yoast)).and_then(Php::as_str) {
+            rows.push(values! { key: key, value: Value::from(value) });
+        }
+    }
     report.imported.insert("settings", rows.len());
     if !rows.is_empty() {
         db::table("settings").upsert(rows, ["key"], ["value"]).await?;

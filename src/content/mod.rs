@@ -3,6 +3,7 @@
 pub mod blocks;
 pub mod pages;
 pub mod render;
+pub mod seo;
 
 use std::collections::HashMap;
 
@@ -163,6 +164,9 @@ pub struct Site {
     pub category_base: String,
     #[serde(skip)]
     pub tag_base: String,
+    /// Yoast's settings, by name such as `seo_title_post`.
+    #[serde(skip)]
+    pub seo: HashMap<String, String>,
 }
 
 impl Site {
@@ -189,6 +193,11 @@ impl Site {
             trailing_slash: text("permalink_structure").ends_with('/'),
             category_base: base(&text("category_base"), "category"),
             tag_base: base(&text("tag_base"), "tag"),
+            seo: settings
+                .iter()
+                .filter(|(key, _)| key.starts_with("seo_"))
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                .collect(),
         })
     }
 

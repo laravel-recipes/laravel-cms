@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::blocks::{self, BlockData};
 use super::render::{self, Context, Image};
+use super::seo;
 use super::{Entry, Media, Site};
 use crate::config::services::Cloud;
 
@@ -321,7 +322,15 @@ async fn home_draft(site: &Site) -> laravel::Result<Draft> {
             Some(entry) => entry_draft(site, entry).await,
             None => not_found_draft(site),
         },
-        None => posts_draft(site, "/").await,
+        None => {
+            let head = Head {
+                title: site.name.clone(),
+                description: None,
+                canonical: Some(absolute("/")),
+                noindex: false,
+            };
+            posts_draft(site, head).await
+        }
     }
 }
 
@@ -329,7 +338,7 @@ async fn home_draft(site: &Site) -> laravel::Result<Draft> {
 async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
     if Some(entry.id) == site.posts_page_id {
-        return posts_draft(site, &url).await;
+        return posts_draft(site, entry_head(site, &entry, &url)).await;
     }
 
     let gallery_ids = gallery_ids(&entry.content);
@@ -383,21 +392,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
         })
         .collect();
 
-    let head = Head {
-        title: match entry.seo_title.as_deref().filter(|t| !t.is_empty()) {
-            Some(title) => title.to_owned(),
-            None => format!("{} - {}", entry.title, site.name),
-        },
-        description: entry.seo_description.clone().filter(|d| !d.is_empty()),
-        canonical: Some(
-            entry
-                .seo_canonical
-                .clone()
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(|| absolute(&url)),
-        ),
-        noindex: entry.seo_noindex,
-    };
+    let head = entry_head(site, &entry, &url);
     let date = (entry.kind == "post").then(|| entry.date()).flatten();
     let mut draft = Draft::new(
         200,
@@ -417,6 +412,39 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     )?;
     draft.unrendered = prepared.unrendered;
     Ok(draft)
+}
+
+/// An entry's head tags, with Yoast's title and description templates filled in:
+/// the entry's own, else the site's default for its type.
+fn entry_head(site: &Site, entry: &Entry, url: &str) -> Head {
+    let entry_date = entry.date();
+    let vars = seo::Vars {
+        separator: seo::separator(site.seo.get("seo_separator").map(String::as_str).unwrap_or_default()),
+        title: &entry.title,
+        sitename: &site.name,
+        sitedesc: &site.tagline,
+        date: entry_date.as_deref(),
+    };
+    let template = |own: &Option<String>, setting: &str| {
+        own.as_deref()
+            .filter(|t| !t.is_empty())
+            .or_else(|| site.seo.get(&format!("{setting}_{}", entry.kind)).map(String::as_str))
+            .map(|template| seo::fill(template, &vars))
+            .filter(|filled| !filled.is_empty())
+    };
+    Head {
+        title: template(&entry.seo_title, "seo_title")
+            .unwrap_or_else(|| format!("{} {} {}", entry.title, vars.separator, site.name)),
+        description: template(&entry.seo_description, "seo_description"),
+        canonical: Some(
+            entry
+                .seo_canonical
+                .clone()
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| absolute(url)),
+        ),
+        noindex: entry.seo_noindex,
+    }
 }
 
 fn not_found_draft(site: &Site) -> laravel::Result<Draft> {
@@ -456,7 +484,8 @@ struct PostSummary {
     date: Option<String>,
 }
 
-async fn posts_draft(site: &Site, url: &str) -> laravel::Result<Draft> {
+/// The latest posts, on the front page or the posts page, with `head` naming the page.
+async fn posts_draft(site: &Site, head: Head) -> laravel::Result<Draft> {
     let posts: Vec<PostSummary> = Entry::latest_posts(10)
         .await?
         .into_iter()
@@ -466,12 +495,6 @@ async fn posts_draft(site: &Site, url: &str) -> laravel::Result<Draft> {
             title: post.title,
         })
         .collect();
-    let head = Head {
-        title: site.name.clone(),
-        description: None,
-        canonical: Some(absolute(url)),
-        noindex: false,
-    };
     Draft::new(200, "posts", json!({ "head": head, "site": site, "posts": posts }))
 }
 

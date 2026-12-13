@@ -49,7 +49,8 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 | `wp_users`, `wp_capabilities` | `users`, with the email lowercased, the WordPress hash in `legacy_password`, and the granted role |
 | `wp_comments` | `comments` |
 | selected `wp_options` | `settings` (JSON values) |
-| Yoast `_yoast_wpseo_*` meta | `entries.seo_*` |
+| Yoast `_yoast_wpseo_*` meta | `entries.seo_*`, as templates |
+| Yoast's separator and post and page templates (`wpseo_titles`) | `settings` (`seo_*`) |
 | Redirection plugin's URL rules | `redirects` |
 | any other post meta | `entries.fields` (JSON), listed in the report |
 
@@ -78,7 +79,7 @@ Anyone with the link can read the entry until it expires (7 days by default), wi
 - Non-ASCII slugs are stored percent-encoded with lowercase escapes, as WordPress stores them. A URL with uppercase escapes, as browsers send, redirects to the lowercase one, so the edge keeps one copy, which a publish purges. WordPress serves both instead.
 - Redirection plugin rules run first, matched as that plugin matches them: plain sources ignore case and a trailing slash, and regex sources match anywhere in the path.
 - Drafts and unknown paths are 404s.
-- Yoast's title, description, canonical URL and noindex flag go in the page's head. The main menu is the one in the theme's `primary` location.
+- Yoast's title, description, canonical URL and noindex flag go in the page's head. Titles and descriptions stay Yoast templates, filled in when the page renders: `%%sep%%`, `%%title%%`, `%%sitename%%`, `%%sitedesc%%` and `%%date%%`, with the site's separator. Other variables are left out, as Yoast leaves out ones it can't fill. An entry with no title of its own uses the site's template for its type. Over REST, Yoast's settings come from the companion plugin. The main menu is the one in the theme's `primary` location.
 
 WordPress's `caption` and `gallery` shortcodes have renderers. A page using a shortcode, or a dynamic block with no component (see below), still renders, without that piece, and its response names what's missing in an `X-Cms-Unrendered` header, such as `shortcode contact-form-7`. Pages like that need a port before cutover.
 
