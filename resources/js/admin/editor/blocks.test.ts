@@ -89,30 +89,46 @@ test('an edited or inserted image is written as WordPress writes it', () => {
     const up = 'https://acme.test/wp-content/uploads/2026/12';
     const content =
         `<!-- wp:image {"id":46,"sizeSlug":"large","linkDestination":"media","className":"framed"} -->\n` +
-        `<figure class="wp-block-image size-large framed"><a href="${up}/photo.jpg"><img src="${up}/photo-1024x682.jpg" alt="" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em></figcaption></figure>\n` +
+        `<figure class="wp-block-image size-large framed"><a href="${up}/photo.jpg"><img src="${up}/photo-1024x682.jpg" alt="A photo" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em> at dusk &amp; dawn</figcaption></figure>\n` +
         `<!-- /wp:image -->`;
     const doc = schema.nodeFromJSON(toDocument(content, schema));
-    expect(doc.child(0).attrs).toMatchObject({ id: 46, alt: '', caption: 'A <em>photo</em>', sizeSlug: 'large' });
+    expect(doc.child(0).attrs).toMatchObject({ id: 46, alt: 'A photo', sizeSlug: 'large' });
+    expect(doc.child(0).textContent).toBe('A photo at dusk & dawn');
 
-    // Show it at medium size with alternative text, then add another image, uncaptioned, after it.
+    // Show it at medium size with new alternative text, keeping its caption, then add two more images.
     const image = doc.child(0);
     const edited = doc.copy(
         Fragment.fromArray([
-            image.type.create({
-                ...image.attrs,
-                url: `${up}/photo-300x200.jpg`,
-                sizeSlug: 'medium',
-                alt: 'A "big" photo',
-            }),
-            schema.nodes.wpImage.create({ id: 47, url: `${up}/wide.png`, alt: '', caption: '', sizeSlug: 'full' }),
+            image.type.create(
+                {
+                    ...image.attrs,
+                    url: `${up}/photo-300x200.jpg`,
+                    sizeSlug: 'medium',
+                    alt: 'A "big" photo',
+                },
+                image.content,
+            ),
+            schema.nodes.wpImage.create({ id: 47, url: `${up}/wide.png`, alt: '', sizeSlug: 'full' }),
+            // A third with a caption typed in, bold and linked.
+            schema.nodes.wpImage.create({ id: 48, url: `${up}/tall.png`, alt: '', sizeSlug: 'full' }, [
+                schema.text('By '),
+                schema.text('Ed', [
+                    schema.marks.bold.create(),
+                    schema.marks.link.create({ href: 'https://acme.test/' }),
+                ]),
+                schema.text(' & co'),
+            ]),
         ]),
     );
     expect(toContent(edited)).toBe(
         `<!-- wp:image {"id":46,"sizeSlug":"medium","linkDestination":"media","className":"framed"} -->\n` +
-            `<figure class="wp-block-image size-medium framed"><a href="${up}/photo.jpg"><img src="${up}/photo-300x200.jpg" alt="A &quot;big&quot; photo" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em></figcaption></figure>\n` +
+            `<figure class="wp-block-image size-medium framed"><a href="${up}/photo.jpg"><img src="${up}/photo-300x200.jpg" alt="A &quot;big&quot; photo" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em> at dusk &amp; dawn</figcaption></figure>\n` +
             `<!-- /wp:image -->\n\n` +
             `<!-- wp:image {"id":47,"sizeSlug":"full","linkDestination":"none"} -->\n` +
             `<figure class="wp-block-image size-full"><img src="${up}/wide.png" alt="" class="wp-image-47"/></figure>\n` +
+            `<!-- /wp:image -->\n\n` +
+            `<!-- wp:image {"id":48,"sizeSlug":"full","linkDestination":"none"} -->\n` +
+            `<figure class="wp-block-image size-full"><img src="${up}/tall.png" alt="" class="wp-image-48"/><figcaption class="wp-element-caption">By <a href="https://acme.test/"><strong>Ed</strong></a> &amp; co</figcaption></figure>\n` +
             `<!-- /wp:image -->`,
     );
 });

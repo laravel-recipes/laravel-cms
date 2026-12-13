@@ -1,6 +1,7 @@
 import type { Editor as TiptapEditor } from '@tiptap/core';
 import {
     EditorContent,
+    NodeViewContent,
     NodeViewWrapper,
     ReactNodeViewRenderer,
     type ReactNodeViewProps,
@@ -65,6 +66,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             numbers: editor.isActive('orderedList'),
             quote: editor.isActive('blockquote'),
             code: editor.isActive('codeBlock'),
+            image: editor.isActive('wpImage'),
         }),
     });
     const chain = () => editor.chain().focus();
@@ -103,8 +105,10 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={run}
+                    // In an image's caption only text formatting applies; block changes would undo the image.
+                    disabled={state.image && !['Bold', 'Italic', 'Link'].includes(label)}
                     aria-pressed={active}
-                    className={`rounded-sm px-2 py-1 text-xs ${active ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'}`}
+                    className={`rounded-sm px-2 py-1 text-xs ${active ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'} disabled:opacity-40`}
                 >
                     {label}
                 </button>
@@ -113,26 +117,15 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
     );
 }
 
-/** Text as HTML, for a caption typed into a plain field. */
-const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** A caption's text, without its formatting. */
-const captionText = (html: string) => {
-    const template = document.createElement('template');
-    template.innerHTML = html;
-    return template.content.textContent ?? '';
-};
-
 /**
  * WordPress's image block: the image, its size, alternative text and caption,
  * and a button to replace it. A new block opens the media library.
  */
 function ImageBlock({ node, selected, updateAttributes, deleteNode, extension }: ReactNodeViewProps) {
-    const { id, url, alt, caption, sizeSlug } = node.attrs as {
+    const { id, url, alt, sizeSlug } = node.attrs as {
         id: number | null;
         url: string;
         alt: string;
-        caption: string;
         sizeSlug: string | null;
     };
     const { entry, canUpload } = extension.options as { entry: number; canUpload: boolean };
@@ -209,14 +202,6 @@ function ImageBlock({ node, selected, updateAttributes, deleteNode, extension }:
                                 ))}
                             </select>
                         </label>
-                        <label className="col-span-2 block">
-                            Caption
-                            <input
-                                value={captionText(caption)}
-                                onChange={(event) => updateAttributes({ caption: escapeHtml(event.target.value) })}
-                                className={field}
-                            />
-                        </label>
                     </div>
                 )}
                 {canUpload && (
@@ -225,6 +210,14 @@ function ImageBlock({ node, selected, updateAttributes, deleteNode, extension }:
                     </button>
                 )}
             </div>
+            {/* The caption, edited in place with the toolbar's Bold, Italic and Link. */}
+            <p className="mt-2 text-sm" contentEditable={false} hidden={!url}>
+                Caption
+            </p>
+            <NodeViewContent
+                hidden={!url}
+                className="mt-1 min-h-[2rem] rounded-sm border border-[#19140035] px-2 py-1 text-sm"
+            />
             {picking && (
                 <MediaPicker
                     title="Image"

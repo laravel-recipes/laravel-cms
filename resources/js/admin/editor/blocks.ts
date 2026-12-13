@@ -275,16 +275,21 @@ function read(block: Block, schema: Schema): JSONContent | null {
                 title: img.getAttribute('title'),
                 role: img.getAttribute('role'),
             };
+            const figcaption = found[5] ? only(`${found[5]}${found[6]}</figcaption>`, 'figcaption') : null;
+            const caption = figcaption
+                ? (DOMParser.fromSchema(schema)
+                      .parse(figcaption, { topNode: schema.nodes.wpImage.create() })
+                      .content.toJSON() as JSONContent[] | null)
+                : null;
             const attrs = {
                 id: id || null,
                 url: img.getAttribute('src') ?? '',
                 alt: img.getAttribute('alt') ?? '',
-                caption: found[6] ?? '',
                 href: found[2] ? (only(`${found[2]}</a>`, 'a')?.getAttribute('href') ?? null) : null,
                 sizeSlug: typeof block.attrs.sizeSlug === 'string' ? block.attrs.sizeSlug : null,
                 wp,
             };
-            return { type: 'wpImage', attrs };
+            return { type: 'wpImage', attrs, content: caption ?? [] };
         }
         case 'core/code': {
             const element = only(block.innerHTML, 'pre');
@@ -372,13 +377,13 @@ function imageAttrs(node: Node, attrs: Attributes): Attributes {
 
 /** An image block's HTML as WordPress's image block saves it. */
 function imageHtml(node: Node, wp: Wp | null): string {
-    const { id, url, alt, caption, sizeSlug } = node.attrs as {
+    const { id, url, alt, sizeSlug } = node.attrs as {
         id: number | null;
         url: string;
         alt: string;
-        caption: string;
         sizeSlug: string | null;
     };
+    const caption = node.childCount > 0 ? inline(node) : '';
     const size = sizeSlug ? `size-${sizeSlug}` : '';
     let open = wp?.open ?? `<figure class="wp-block-image${size ? ` ${size}` : ''}">`;
     if (wp?.open) {

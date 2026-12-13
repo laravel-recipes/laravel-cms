@@ -54,12 +54,15 @@ export const Locked = Node.create({
 
 /**
  * WordPress's image block: an image from the media library at one of its sizes,
- * with alternative text and a caption. Its node view edits them.
+ * with alternative text. Its content is its caption, edited in place with the
+ * same formatting as a paragraph. Its node view edits the rest.
  */
 export const Image = Node.create<{ entry: number; canUpload: boolean }>({
     name: 'wpImage',
     group: 'block',
-    atom: true,
+    content: 'inline*',
+    defining: true,
+    isolating: true,
     selectable: true,
     draggable: true,
     addOptions() {
@@ -70,8 +73,6 @@ export const Image = Node.create<{ entry: number; canUpload: boolean }>({
             id: { default: null, rendered: false },
             url: { default: '', rendered: false },
             alt: { default: '', rendered: false },
-            /** The caption as HTML. */
-            caption: { default: '', rendered: false },
             sizeSlug: { default: null, rendered: false },
             /** Where its link goes, when it has one: for a link to the media file, the full-size file. */
             href: { default: null, rendered: false },
@@ -81,7 +82,31 @@ export const Image = Node.create<{ entry: number; canUpload: boolean }>({
         return [{ tag: 'figure[data-wp-image]' }];
     },
     renderHTML({ HTMLAttributes }) {
-        return ['figure', mergeAttributes(HTMLAttributes, { 'data-wp-image': '' })];
+        return ['figure', mergeAttributes(HTMLAttributes, { 'data-wp-image': '' }), 0];
+    },
+    addKeyboardShortcuts() {
+        const inCaption = () => this.editor.state.selection.$from.parent.type.name === this.name;
+        return {
+            // Enter ends the caption and starts a paragraph after the image, as in WordPress.
+            Enter: () => {
+                if (!inCaption()) return false;
+                const after = this.editor.state.selection.$from.after();
+                return this.editor
+                    .chain()
+                    .insertContentAt(after, { type: 'paragraph' })
+                    .focus(after + 1)
+                    .run();
+            },
+            // The caption's edges don't join it to the blocks around it.
+            Backspace: () => {
+                const { $from, empty } = this.editor.state.selection;
+                return inCaption() && empty && $from.parentOffset === 0;
+            },
+            Delete: () => {
+                const { $from, empty } = this.editor.state.selection;
+                return inCaption() && empty && $from.parentOffset === $from.parent.content.size;
+            },
+        };
     },
 });
 
