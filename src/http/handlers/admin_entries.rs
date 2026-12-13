@@ -179,7 +179,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             "entry" => serde_json::json!({
                 "id": entry.id, "kind": entry.kind, "title": entry.title, "content": entry.content,
                 "status": entry.status, "url": url,
-                "updated": entry.updated_at.map(|at| format!("{} at {}", site.date(at), site.local(at).strftime("%-I:%M %P"))),
+                "updated": entry.updated_at.map(|at| saved_at(&site, at)),
                 "categories": of("category").map(|t| t.id).collect::<Vec<_>>(),
                 "tags": of("post_tag").map(|t| t.name.clone()).collect::<Vec<_>>(),
                 "featured": featured,
@@ -192,6 +192,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             }),
             "statuses" => labels(&statuses),
             "locked" => locked(),
+            "autosaves" => autosaves(&user, &entry),
             "palette" => site.palette.clone(),
             "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
         },
@@ -296,6 +297,51 @@ pub async fn update(
         _ => format!("{noun} saved as a draft."),
     };
     Ok(Redirect::back().with("status", done))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct AutosaveForm {
+    #[validate(max_length(65535))]
+    title: Option<String>,
+    content: Option<String>,
+}
+
+/// Saves a draft's title and content while its author types, as WordPress's
+/// autosave does: into the draft itself, without a revision, and leaving its
+/// status, terms and SEO for Save. Only the author's own drafts autosave, so an
+/// autosave never changes what the site shows or what someone else is writing.
+pub async fn autosave(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(form): Valid<AutosaveForm>,
+) -> laravel::Result<Json<serde_json::Value>> {
+    let entry = editable(&user, id).await?;
+    if !autosaves(&user, &entry) {
+        laravel::abort!(409);
+    }
+    let now = Timestamp::now();
+    db::table("entries")
+        .filter(col("id").eq(id))
+        .filter(col("status").eq("draft"))
+        .update(values! {
+            title: form.title.unwrap_or_default(), content: form.content.unwrap_or_default(), updated_at: now,
+        })
+        .await?;
+    Ok(Json(
+        serde_json::json!({ "updated": saved_at(&Site::load().await?, now) }),
+    ))
+}
+
+/// Whether the editor autosaves this entry for this user: their own draft, once
+/// WordPress no longer owns the content.
+fn autosaves(user: &User, entry: &Editing) -> bool {
+    locked().is_none() && entry.status == "draft" && entry.author_id == Some(user.id as i64)
+}
+
+/// When an entry was last saved, as the edit screen shows it, such as "December 13, 2026 at 3:42 pm".
+fn saved_at(site: &Site, at: Timestamp) -> String {
+    format!("{} at {}", site.date(at), site.local(at).strftime("%-I:%M %P"))
 }
 
 /// Replaces a post's categories and tags, keeping its other terms, such as its

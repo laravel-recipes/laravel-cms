@@ -146,6 +146,68 @@ fn importing() -> Application {
         .create()
 }
 
+#[laravel::test]
+async fn authors_drafts_autosave_into_the_draft_itself(app: Application) -> laravel::Result<()> {
+    let author = person("au", "author").await?;
+    seed(&author).await?;
+    let editor = person("ed", "editor").await?;
+    db::table("entries")
+        .filter(db::col("id").eq(20))
+        .update(values! { status: "draft", path: None::<String> })
+        .await?;
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&author)
+        .await
+        .assert_inertia()
+        .equals("autosaves", true);
+    let typed = "<!-- wp:paragraph -->\n<p>Half a thought &amp; more</p>\n<!-- /wp:paragraph -->";
+    let response = app
+        .post("/admin/entries/20/autosave")
+        .json(json!({ "title": "Typing", "content": typed }))
+        .acting_as(&author)
+        .await;
+    response.assert_successful();
+    assert!(
+        response.json()["updated"]
+            .as_str()
+            .is_some_and(|at| at.contains(" at "))
+    );
+    let saved: Option<(String, String, String)> =
+        db::query!("SELECT title, content, status FROM entries WHERE id = 20")
+            .select_one_as()
+            .await?;
+    assert_eq!(saved, Some(("Typing".into(), typed.into(), "draft".into())));
+    // As in WordPress, a draft's autosave keeps no revision.
+    let revisions = db::table("entry_revisions").count().await?;
+    assert_eq!(revisions, 0);
+
+    // Someone else's draft, and anything published, wait for Save.
+    app.get("/admin/entries/21/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .equals("autosaves", false);
+    app.post("/admin/entries/21/autosave")
+        .json(json!({ "title": "Not mine", "content": typed }))
+        .acting_as(&editor)
+        .await
+        .assert_status(409);
+    app.post("/admin/entries/22/autosave")
+        .json(json!({ "title": "Live", "content": typed }))
+        .acting_as(&editor)
+        .await
+        .assert_status(409);
+    let titles: Vec<String> = db::query!("SELECT title FROM entries WHERE id IN (21, 22) ORDER BY id")
+        .select_as::<(String,)>()
+        .await?
+        .into_iter()
+        .map(|(title,)| title)
+        .collect();
+    assert_eq!(titles, ["Someone else's draft", "About"]);
+    Ok(())
+}
+
 #[laravel::test(app = importing)]
 async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
     let editor = person("ed", "editor").await?;

@@ -35,12 +35,26 @@ interface Props {
     /** Whether this user may open the media library, as WordPress's `upload_files`. */
     can_upload: boolean;
     palette: PaletteColor[];
+    /** Whether this is the user's own draft, which saves itself as they type. */
+    autosaves: boolean;
 }
+
+/** How long after the last keystroke a draft saves itself, in milliseconds. */
+const AUTOSAVE_DELAY = 10_000;
 
 type Featured = { id: number; url: string; alt: string };
 
 /** WordPress's edit screen: the title and editor in the middle, and Publish in the sidebar. */
-export default function Edit({ entry, categories, seo_defaults, statuses, locked, can_upload, palette }: Props) {
+export default function Edit({
+    entry,
+    categories,
+    seo_defaults,
+    statuses,
+    locked,
+    can_upload,
+    palette,
+    autosaves,
+}: Props) {
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
     const [featured, setFeatured] = useState<Featured | null>(entry.featured);
     const [picking, setPicking] = useState(false);
@@ -81,6 +95,43 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
             off();
         };
     }, [unsaved, entry.id]);
+    // As in WordPress, the author's own draft saves itself a few seconds after they stop typing.
+    // Only the title and content autosave, so they stop counting as unsaved once it succeeds;
+    // status, terms and SEO still wait for Save.
+    const [updated, setUpdated] = useState(entry.updated);
+    const [autosaving, setAutosaving] = useState(false);
+    const [kept, setKept] = useState({ title: entry.title, content: entry.content });
+    useEffect(() => setKept({ title: entry.title, content: entry.content }), [entry.title, entry.content]);
+    const { title, content } = form.data;
+    const typed = title !== kept.title || content !== kept.content;
+    useEffect(() => {
+        if (!autosaves || !typed || form.processing) return;
+        const timer = window.setTimeout(async () => {
+            setAutosaving(true);
+            try {
+                const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1];
+                const response = await fetch(`/admin/entries/${entry.id}/autosave`, {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
+                    },
+                    body: JSON.stringify({ title, content }),
+                });
+                if (response.ok) {
+                    form.setDefaults({ title, content });
+                    setKept({ title, content });
+                    setUpdated(((await response.json()) as { updated: string }).updated);
+                }
+            } finally {
+                setAutosaving(false);
+            }
+        }, AUTOSAVE_DELAY);
+        return () => window.clearTimeout(timer);
+    }, [autosaves, typed, title, content, form.processing, entry.id]);
+    useEffect(() => setUpdated(entry.updated), [entry.updated]);
+
     const save = (event: FormEvent) => {
         event.preventDefault();
         form.put(`/admin/entries/${entry.id}`, { preserveScroll: true });
@@ -122,7 +173,11 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
                             </select>
                         </label>
                         {form.errors.status && <p className="text-[#F53003]">{form.errors.status}</p>}
-                        {entry.updated && <p className="text-[#706f6c]">Last saved {entry.updated}</p>}
+                        {autosaving ? (
+                            <p className="text-[#706f6c]">Saving draft…</p>
+                        ) : (
+                            updated && <p className="text-[#706f6c]">Last saved {updated}</p>
+                        )}
                         {entry.url && entry.status === 'publish' && (
                             <a href={entry.url} target="_blank" rel="noreferrer" className="block underline">
                                 View {noun.toLowerCase()}
