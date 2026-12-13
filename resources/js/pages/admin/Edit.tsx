@@ -37,6 +37,8 @@ interface Props {
     palette: PaletteColor[];
     /** Whether this is the user's own draft, which saves itself as they type. */
     autosaves: boolean;
+    /** Whether this user may add categories here, as WordPress's `manage_categories`. */
+    can_add_categories: boolean;
 }
 
 /** How long after the last keystroke a draft saves itself, in milliseconds. */
@@ -54,8 +56,11 @@ export default function Edit({
     can_upload,
     palette,
     autosaves,
+    can_add_categories,
 }: Props) {
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
+    const [allCategories, setAllCategories] = useState(categories);
+    useEffect(() => setAllCategories(categories), [categories]);
     const [featured, setFeatured] = useState<Featured | null>(entry.featured);
     const [picking, setPicking] = useState(false);
     const form = useForm({
@@ -109,16 +114,7 @@ export default function Edit({
         const timer = window.setTimeout(async () => {
             setAutosaving(true);
             try {
-                const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1];
-                const response = await fetch(`/admin/entries/${entry.id}/autosave`, {
-                    method: 'POST',
-                    headers: {
-                        Accept: 'application/json',
-                        'Content-Type': 'application/json',
-                        ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
-                    },
-                    body: JSON.stringify({ title, content }),
-                });
+                const response = await postJson(`/admin/entries/${entry.id}/autosave`, { title, content });
                 if (response.ok) {
                     form.setDefaults({ title, content });
                     setKept({ title, content });
@@ -196,10 +192,19 @@ export default function Edit({
                         <>
                             <Panel title="Categories">
                                 <Categories
-                                    categories={categories}
+                                    categories={allCategories}
                                     chosen={form.data.categories}
                                     onChange={(chosen) => form.setData('categories', chosen)}
                                 />
+                                {can_add_categories && (
+                                    <AddCategory
+                                        categories={allCategories}
+                                        onAdded={(category) => {
+                                            setAllCategories((all) => [...all, category]);
+                                            form.setData('categories', [...form.data.categories, category.id]);
+                                        }}
+                                    />
+                                )}
                             </Panel>
                             <Panel title="Tags">
                                 <Tags tags={form.data.tags} onChange={(tags) => form.setData('tags', tags)} />
@@ -307,6 +312,20 @@ export default function Edit({
 
 const field = 'mt-1 block w-full rounded-sm border border-[#19140035] px-2 py-1.5 font-normal';
 
+/** Posts JSON to an admin route with the CSRF token Laravel keeps in the `XSRF-TOKEN` cookie. */
+function postJson(url: string, body: unknown) {
+    const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1];
+    return fetch(url, {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
+        },
+        body: JSON.stringify(body),
+    });
+}
+
 function Panel({ title, children }: { title: string; children: ReactNode }) {
     return (
         <section className="space-y-3 rounded-sm border border-[#19140035] bg-white p-4 text-sm">
@@ -355,6 +374,94 @@ function Categories({
                 </li>
             ))}
         </ul>
+    );
+}
+
+/**
+ * WordPress's "+ Add New Category" form under the checklist: a name and an optional parent. The
+ * category is created at once, as in WordPress, and comes back checked.
+ */
+function AddCategory({
+    categories,
+    onAdded,
+}: {
+    categories: Props['categories'];
+    onAdded: (category: Props['categories'][number]) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const [name, setName] = useState('');
+    const [parent, setParent] = useState('');
+    const [error, setError] = useState<string | null>(null);
+    const [adding, setAdding] = useState(false);
+    const add = async () => {
+        if (!name.trim() || adding) return;
+        setAdding(true);
+        setError(null);
+        try {
+            const response = await postJson('/admin/categories', {
+                name,
+                parent_id: parent === '' ? null : Number(parent),
+            });
+            const body = await response.json().catch(() => ({}));
+            if (response.ok) {
+                onAdded(body as Props['categories'][number]);
+                setName('');
+                setParent('');
+            } else {
+                const errors = (body as { errors?: Record<string, string[] | string> }).errors ?? {};
+                const first = Object.values(errors)[0];
+                setError((Array.isArray(first) ? first[0] : first) ?? 'The category could not be added.');
+            }
+        } finally {
+            setAdding(false);
+        }
+    };
+    if (!open) {
+        return (
+            <button type="button" onClick={() => setOpen(true)} className="underline">
+                + Add New Category
+            </button>
+        );
+    }
+    return (
+        <div className="space-y-2">
+            <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        void add();
+                    }
+                }}
+                aria-label="New Category Name"
+                placeholder="New Category Name"
+                autoFocus
+                className="block w-full rounded-sm border border-[#19140035] px-2 py-1.5"
+            />
+            <select
+                value={parent}
+                onChange={(event) => setParent(event.target.value)}
+                aria-label="Parent Category"
+                className="block w-full rounded-sm border border-[#19140035] px-2 py-1.5"
+            >
+                <option value="">— Parent Category —</option>
+                {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                        {c.name}
+                    </option>
+                ))}
+            </select>
+            {error && <p className="text-[#F53003]">{error}</p>}
+            <button
+                type="button"
+                onClick={() => void add()}
+                disabled={adding || !name.trim()}
+                className="rounded-sm border border-[#19140035] px-3 py-1 hover:border-[#1b1b18] disabled:opacity-50"
+            >
+                Add New Category
+            </button>
+        </div>
     );
 }
 

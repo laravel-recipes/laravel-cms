@@ -208,6 +208,75 @@ async fn authors_drafts_autosave_into_the_draft_itself(app: Application) -> lara
     Ok(())
 }
 
+#[laravel::test]
+async fn editors_add_categories_from_the_edit_screen(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    let author = person("au", "author").await?;
+    seed(&author).await?;
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .equals("can_add_categories", true);
+    let added = app
+        .post("/admin/categories")
+        .json(json!({ "name": " Recipes " }))
+        .acting_as(&editor)
+        .await;
+    added.assert_successful();
+    let recipes = added.json()["id"].as_i64().expect("the new category's ID");
+    assert_eq!(added.json()["name"], "Recipes");
+
+    // The same name under the same parent is refused, in any case. A taken slug gets the
+    // parent's slug, then a number; on a local WordPress 7.2 the same four came out the same.
+    app.post("/admin/categories")
+        .json(json!({ "name": "recipes" }))
+        .acting_as(&editor)
+        .await
+        .assert_status(422);
+    for category in [
+        json!({ "name": "Recipes", "parent_id": recipes }),
+        json!({ "name": "Soup" }),
+        json!({ "name": "Soup!" }),
+    ] {
+        app.post("/admin/categories")
+            .json(category)
+            .acting_as(&editor)
+            .await
+            .assert_successful();
+    }
+    let slugs: Vec<(String, Option<i64>)> =
+        db::query!("SELECT slug, parent_id FROM terms WHERE taxonomy = 'category' ORDER BY id")
+            .select_as()
+            .await?;
+    let expected = [
+        ("recipes", None),
+        ("recipes-recipes", Some(recipes)),
+        ("soup", None),
+        ("soup-2", None),
+    ];
+    assert_eq!(slugs, expected.map(|(slug, parent)| (slug.to_owned(), parent)));
+    app.post("/admin/categories")
+        .json(json!({ "name": "Orphan", "parent_id": 9999 }))
+        .acting_as(&editor)
+        .await
+        .assert_status(422);
+
+    // Authors can't manage categories, as in WordPress.
+    app.get("/admin/entries/20/edit")
+        .acting_as(&author)
+        .await
+        .assert_inertia()
+        .equals("can_add_categories", false);
+    app.post("/admin/categories")
+        .json(json!({ "name": "Mine" }))
+        .acting_as(&author)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
 #[laravel::test(app = importing)]
 async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
     let editor = person("ed", "editor").await?;

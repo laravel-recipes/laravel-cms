@@ -22,6 +22,7 @@ pub fn routes(route: &mut Router) {
             route.get("/entries/{entry}/edit", admin_entries::edit);
             route.put("/entries/{entry}", admin_entries::update);
             route.post("/entries/{entry}/autosave", admin_entries::autosave);
+            route.post("/categories", admin_entries::store_category);
             route.get("/comments", comments::index);
             route.post("/comments/{comment}", comments::update);
             route.delete("/comments/{comment}", comments::destroy);
