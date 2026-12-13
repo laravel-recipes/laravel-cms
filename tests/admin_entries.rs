@@ -380,3 +380,54 @@ async fn uploads_wait_until_wordpress_stops_being_imported(app: Application) -> 
     assert_eq!(count, Some(0));
     Ok(())
 }
+
+async fn library(files: &[&str]) -> laravel::Result<()> {
+    for file in files {
+        db::table("media")
+            .insert(values! {
+                slug: "file", title: "File", file: *file, mime_type: "image/jpeg", alt: "", caption: "",
+                description: "",
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn old_upload_links_go_to_the_media_disk_after_cutover(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake("public")?;
+    seed(&person("ed", "editor").await?).await?;
+    library(&["2026/12/handout.pdf", "2026/12/boiler-scaled.jpg", "2026/12/boiler.png"]).await?;
+    disk.put("2026/12/plugin.css", "body {}").await?;
+
+    // A resized copy goes to its original, the `-scaled` one for a big image,
+    // where the other extension's file doesn't count.
+    for (link, file) in [
+        ("2026/12/handout.pdf", "2026/12/handout.pdf"),
+        ("2026/12/boiler-1024x683.jpg", "2026/12/boiler-scaled.jpg"),
+        ("2026/12/plugin.css", "2026/12/plugin.css"),
+    ] {
+        let response = app.get(format!("/wp-content/uploads/{link}")).await;
+        response.assert_status(301);
+        let location = response.header("location").unwrap_or_default().to_owned();
+        assert!(
+            location.ends_with(&format!("/{file}")) && !location.contains("wp-content"),
+            "{link}: {location}"
+        );
+    }
+    for missing in ["2026/12/gone.jpg", "2026/12/../../.env", "2026/12/handout-10x10.gif"] {
+        app.get(format!("/wp-content/uploads/{missing}"))
+            .await
+            .assert_not_found();
+    }
+    Ok(())
+}
+
+#[laravel::test(app = importing)]
+async fn old_upload_links_go_to_wordpress_until_cutover(app: Application) -> laravel::Result<()> {
+    seed(&person("ed", "editor").await?).await?;
+    app.get("/wp-content/uploads/2026/12/boiler-1024x683.jpg")
+        .await
+        .assert_redirect_to("https://acme.test/wp-content/uploads/2026/12/boiler-1024x683.jpg");
+    Ok(())
+}

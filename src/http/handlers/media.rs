@@ -4,14 +4,17 @@
 
 use laravel::auth::Authenticated;
 use laravel::db::{self, col, values};
+use laravel::http::Response;
 use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::storage;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
+use regex::Regex;
 use serde::Serialize;
 
+use crate::config::services::WordPress;
 use crate::content::{Site, pages};
 use crate::http::handlers::admin_entries::{can_edit, locked, slug};
 use crate::models::User;
@@ -263,6 +266,54 @@ async fn editable(user: &User, id: i64) -> laravel::Result<String> {
         Some(_) => laravel::abort!(403),
         None => laravel::abort!(404),
     }
+}
+
+/// Old links into WordPress's uploads folder, such as images in saved block HTML.
+/// While WordPress is imported they go to its own uploads folder. After cutover
+/// they go to the file on the media disk. A resized copy WordPress made, such as
+/// `boiler-1024x683.jpg`, goes to its original, which may be the `-scaled` copy
+/// WordPress keeps of a big image, because only originals are copied over.
+pub async fn uploaded(Params(file): Params<String>) -> laravel::Result<Response> {
+    let site = Site::load().await?;
+    let found = if laravel::config().section::<WordPress>().is_source() {
+        Some(file.clone())
+    } else if file
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        None
+    } else {
+        original(&file).await?
+    };
+    Ok(match found {
+        Some(found) => Redirect::to(site.media_url(&found)).permanent().into_response(),
+        None => "Not Found".into_response().with_status(404),
+    }
+    .with_header("cache-control", "public, max-age=0, s-maxage=300"))
+}
+
+/// The stored file a path names, or the original of a resized copy.
+async fn original(file: &str) -> laravel::Result<Option<String>> {
+    let resized = Regex::new(r"^(.+)-\d+x\d+(\.[A-Za-z0-9]+)$").unwrap();
+    let mut candidates = vec![file.to_owned()];
+    if let Some(parts) = resized.captures(file) {
+        candidates.push(format!("{}{}", &parts[1], &parts[2]));
+        candidates.push(format!("{}-scaled{}", &parts[1], &parts[2]));
+    }
+    #[derive(db::FromRow)]
+    struct Stored {
+        file: String,
+    }
+    let stored: Vec<Stored> = db::table("media")
+        .select(["file"])
+        .filter(col("file").is_in(&candidates))
+        .get()
+        .await?;
+    if let Some(found) = candidates.iter().find(|c| stored.iter().any(|s| &s.file == *c)) {
+        return Ok(Some(found.clone()));
+    }
+    // Files WordPress kept outside its library, when they were copied to the disk.
+    Ok(storage::disk(DISK)?.exists(file).await?.then(|| file.to_owned()))
 }
 
 /// WordPress's `upload_files`: administrators, editors and authors, not contributors.
