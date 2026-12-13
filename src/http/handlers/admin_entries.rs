@@ -166,7 +166,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let default = |setting: &str| site.seo.get(&format!("{setting}_{}", entry.kind)).cloned();
     let featured: Option<Media> = match entry.featured_media_id {
         Some(media) => {
-            db::query!("SELECT id, file, alt, width, height FROM media WHERE id = {media}")
+            db::query!("SELECT id, file, alt, width, height, sizes FROM media WHERE id = {media}")
                 .select_one_as()
                 .await?
         }

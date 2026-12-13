@@ -52,6 +52,9 @@ export function Summary({ post }: { post: Listed }) {
                 <a className="entry-image" href={post.url} tabIndex={-1} aria-hidden="true">
                     <img
                         src={post.featured.url}
+                        srcSet={post.featured.srcset ?? undefined}
+                        // As wide as the summary's image column, or the screen on phones.
+                        sizes={post.featured.srcset ? '(max-width: 600px) 100vw, 200px' : undefined}
                         alt=""
                         width={post.featured.width ?? undefined}
                         height={post.featured.height ?? undefined}

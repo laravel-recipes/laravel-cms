@@ -104,6 +104,16 @@ const SETTINGS: &[&str] = &[
     "blog_public",
     "site_icon",
     "WPLANG",
+    // The sizes uploads get resized copies in, from WordPress's Media settings.
+    "thumbnail_size_w",
+    "thumbnail_size_h",
+    "thumbnail_crop",
+    "medium_size_w",
+    "medium_size_h",
+    "medium_large_size_w",
+    "medium_large_size_h",
+    "large_size_w",
+    "large_size_h",
 ];
 /// Plugins whose data the importer already maps.
 const PORTED_PLUGINS: &[(&str, &str)] = &[

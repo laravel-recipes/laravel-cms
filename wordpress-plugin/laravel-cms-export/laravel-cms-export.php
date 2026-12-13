@@ -35,6 +35,9 @@ add_action( 'rest_api_init', function () {
 				'comment_previously_approved', 'comment_max_links', 'comment_registration', 'require_name_email',
 				'close_comments_for_old_posts', 'close_comments_days_old', 'moderation_keys', 'disallowed_keys',
 				'comments_notify', 'moderation_notify',
+				// The sizes WordPress resizes uploads to, from its Media settings.
+				'thumbnail_size_w', 'thumbnail_size_h', 'thumbnail_crop', 'medium_size_w', 'medium_size_h',
+				'medium_large_size_w', 'medium_large_size_h', 'large_size_w', 'large_size_h',
 			);
 			foreach ( $names as $name ) {
 				$value = get_option( $name );

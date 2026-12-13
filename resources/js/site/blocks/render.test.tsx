@@ -207,7 +207,14 @@ test('a Query Loop renders its posts a page at a time, in the markup WordPress 7
                 excerpt: 'Hand excerpt',
                 categories: [2],
                 tags: [4],
-                featured: { url: '/uploads/z.png', alt: 'A zebra', width: 800, height: 400 },
+                featured: {
+                    url: '/uploads/z.png',
+                    alt: 'A zebra',
+                    width: 800,
+                    height: 400,
+                    srcset: '/uploads/z.png 800w, /uploads/z-300x150.png 300w',
+                    sizes: '(max-width: 800px) 100vw, 800px',
+                },
             }),
             listing({ id: 1, title: 'Apple', url: '/apple/', timestamp: 100, words: 'one two three', categories: [1] }),
             listing({ id: 5, title: 'Child', url: '/child/', timestamp: 50, categories: [6] }),
@@ -242,7 +249,7 @@ test('a Query Loop renders its posts a page at a time, in the markup WordPress 7
 
     const paginated = new Map<string, number>();
     expect(render(content, { data, entry, paginated }).html).toBe(
-        '<div class="wp-block-query is-layout-flow wp-block-query-is-layout-flow"><ul class="wp-block-post-template is-layout-flow wp-block-post-template-is-layout-flow"><li class="wp-block-post post-10 post type-post status-publish format-standard has-post-thumbnail hentry category-news tag-laravel"><figure class="wp-block-post-featured-image"><a href="/zebra/" target="_self" ><img width="800" height="400" src="/uploads/z.png" class="attachment-post-thumbnail size-post-thumbnail wp-post-image" alt="Zebra" style="object-fit:cover;" /></a></figure><h2 class="wp-block-post-title"><a href="/zebra/" target="_self" >Zebra</a></h2><div class="taxonomy-category wp-block-post-terms"><a href="/category/news/" rel="tag">News</a></div><div class="wp-block-post-excerpt"><p class="wp-block-post-excerpt__excerpt">Hand excerpt</p><p class="wp-block-post-excerpt__more-text"><a class="wp-block-post-excerpt__more-link" href="/zebra/">Read more</a></p></div></li></ul><nav class="wp-block-query-pagination is-layout-flex wp-block-query-pagination-is-layout-flex" aria-label="Pagination"><div class="wp-block-query-pagination-numbers"><span aria-current="page" class="page-numbers current">1</span>\n<a class="page-numbers" href="/news/?query-1-page=2">2</a></div><a href="/news/?query-1-page=2" class="wp-block-query-pagination-next">Next Page</a></nav></div>',
+        '<div class="wp-block-query is-layout-flow wp-block-query-is-layout-flow"><ul class="wp-block-post-template is-layout-flow wp-block-post-template-is-layout-flow"><li class="wp-block-post post-10 post type-post status-publish format-standard has-post-thumbnail hentry category-news tag-laravel"><figure class="wp-block-post-featured-image"><a href="/zebra/" target="_self" ><img width="800" height="400" src="/uploads/z.png" class="attachment-post-thumbnail size-post-thumbnail wp-post-image" alt="Zebra" style="object-fit:cover;" srcset="/uploads/z.png 800w, /uploads/z-300x150.png 300w" sizes="(max-width: 800px) 100vw, 800px" /></a></figure><h2 class="wp-block-post-title"><a href="/zebra/" target="_self" >Zebra</a></h2><div class="taxonomy-category wp-block-post-terms"><a href="/category/news/" rel="tag">News</a></div><div class="wp-block-post-excerpt"><p class="wp-block-post-excerpt__excerpt">Hand excerpt</p><p class="wp-block-post-excerpt__more-text"><a class="wp-block-post-excerpt__more-link" href="/zebra/">Read more</a></p></div></li></ul><nav class="wp-block-query-pagination is-layout-flex wp-block-query-pagination-is-layout-flex" aria-label="Pagination"><div class="wp-block-query-pagination-numbers"><span aria-current="page" class="page-numbers current">1</span>\n<a class="page-numbers" href="/news/?query-1-page=2">2</a></div><a href="/news/?query-1-page=2" class="wp-block-query-pagination-next">Next Page</a></nav></div>',
     );
     expect([...paginated]).toEqual([['query-1-page', 2]]);
 

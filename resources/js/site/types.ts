@@ -49,7 +49,7 @@ export interface EntryProps {
     site: Site;
     entry: CurrentEntry;
     date: string | null;
-    featured: { url: string; alt: string } | null;
+    featured: ShownImage | null;
     /** The entry's content in WordPress's block format, with shortcodes already rendered. */
     content: string;
     comments: Comment[];
@@ -151,7 +151,7 @@ export interface Listed {
     author: number | null;
     categories: number[];
     tags: number[];
-    featured: { url: string; alt: string; width: number | null; height: number | null } | null;
+    featured: ShownImage | null;
     /** Its approved comments. */
     comment_count: number;
 }
@@ -218,4 +218,18 @@ export interface PageResult {
     unrendered: string[];
     /** The page's other Query Loop pages, by query string such as `query-1-page=2`. */
     variants: { query: string; html: string }[];
+}
+
+/**
+ * A library image at full size, with WordPress's `srcset` of its smaller copies
+ * and the `sizes` WordPress would give it. Layouts that know how wide they show
+ * an image pass their own `sizes`, so browsers load a copy that fits.
+ */
+export interface ShownImage {
+    url: string;
+    alt: string;
+    width: number | null;
+    height: number | null;
+    srcset: string | null;
+    sizes: string | null;
 }

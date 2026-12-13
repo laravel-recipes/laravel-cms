@@ -239,7 +239,8 @@ register('core/post-featured-image', ({ attrs, context }) => {
     const size = (name: string, value: number | null) => (value ? ` ${name}="${value}"` : '');
     // A linked image is the link's text, so its alt text is the post's title.
     const alt = isLink ? post.title : image.alt;
-    let html = `<img${size('width', image.width)}${size('height', image.height)} src="${esc(image.url)}" class="attachment-post-thumbnail size-post-thumbnail wp-post-image" alt="${esc(alt)}"${style ? ` style="${esc(style)}"` : ''} />`;
+    const srcset = image.srcset ? ` srcset="${esc(image.srcset)}" sizes="${esc(image.sizes ?? '')}"` : '';
+    let html = `<img${size('width', image.width)}${size('height', image.height)} src="${esc(image.url)}" class="attachment-post-thumbnail size-post-thumbnail wp-post-image" alt="${esc(alt)}"${style ? ` style="${esc(style)}"` : ''}${srcset} />`;
     if (isLink) {
         const rel = attrs.rel ? `rel="${esc(string(attrs.rel))}"` : '';
         html = `<a href="${esc(post.url)}" target="${esc(string(attrs.linkTarget, '_self'))}" ${rel}>${html}</a>`;

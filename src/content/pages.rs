@@ -489,6 +489,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     let gallery_ids = gallery_ids(&entry.content);
     let mut wanted = gallery_ids.clone();
     wanted.extend(entry.featured_media_id);
+    wanted.extend(render::content_image_ids(&entry.content));
     let media = Media::for_entry(entry.id, &wanted).await?;
     let attached: Vec<i64> = media
         .iter()
@@ -503,6 +504,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
                 alt: m.alt.clone(),
                 width: m.width,
                 height: m.height,
+                sources: m.sources(),
             };
             (m.id, image)
         })
@@ -512,15 +514,13 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
         &Context {
             images: &images,
             attached: &attached,
+            uploads_url: &site.uploads_url,
         },
     );
     let featured = entry
         .featured_media_id
-        .and_then(|id| images.get(&id))
-        .map(|image| FeaturedImage {
-            url: image.url.clone(),
-            alt: image.alt.clone(),
-        });
+        .and_then(|id| media.iter().find(|m| m.id == id))
+        .map(|m| m.shown(site));
 
     let loaded = comments(entry.id).await?;
     let comments: Vec<_> = loaded
@@ -621,12 +621,6 @@ fn not_found_draft(site: &Site) -> laravel::Result<Draft> {
         noindex: false,
     };
     Draft::new(404, "not_found", json!({ "head": head, "site": site }))
-}
-
-#[derive(Serialize)]
-struct FeaturedImage {
-    url: String,
-    alt: String,
 }
 
 #[derive(db::FromRow)]

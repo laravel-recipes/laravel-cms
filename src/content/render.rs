@@ -10,12 +10,16 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
+use super::images::{self, Source};
+
 /// A media item that a shortcode may show, such as a gallery image.
 pub struct Image {
     pub url: String,
     pub alt: String,
     pub width: Option<i64>,
     pub height: Option<i64>,
+    /// Its original and resized copies, for `srcset`.
+    pub sources: Vec<Source>,
 }
 
 pub struct Prepared {
@@ -25,11 +29,14 @@ pub struct Prepared {
     pub unrendered: BTreeSet<String>,
 }
 
-/// What a page's shortcodes may draw on.
+/// What a page's shortcodes and images may draw on.
 pub struct Context<'a> {
-    /// Images by media ID: the ones a gallery names, and the ones attached to the entry.
+    /// Images by media ID: the ones a gallery names, the ones content shows,
+    /// and the ones attached to the entry.
     pub images: &'a HashMap<i64, Image>,
     pub attached: &'a [i64],
+    /// Where media files are served from, as `Site::uploads_url`.
+    pub uploads_url: &'a str,
 }
 
 static DELIMITER: LazyLock<Regex> = LazyLock::new(|| {
@@ -54,7 +61,69 @@ pub fn prepare(content: &str, context: &Context) -> Prepared {
         autop(content)
     };
     let content = shortcodes(&content, context, &mut unrendered);
+    let content = responsive_images(&content, context);
     Prepared { content, unrendered }
+}
+
+static IMG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<img\b[^>]*>").unwrap());
+static WP_IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\bclass\s*=\s*["'][^"']*\bwp-image-(\d+)\b"#).unwrap());
+static IMG_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)^<img (.+?)[/ ]*>$").unwrap());
+
+/// The media IDs content shows images of, from their `wp-image-12` classes.
+pub fn content_image_ids(content: &str) -> Vec<i64> {
+    WP_IMAGE
+        .captures_iter(content)
+        .filter_map(|c| c[1].parse().ok())
+        .collect()
+}
+
+/// WordPress's `wp_filter_content_tags` for images: an image of a library item,
+/// marked by its `wp-image-12` class, gets its width and height when it has
+/// none, and a `srcset` of the item's files of the same shape with `sizes`, so
+/// the browser loads the smallest copy that fits. Images that already have a
+/// `srcset`, or whose `src` isn't one of the item's files, are left alone.
+fn responsive_images(html: &str, context: &Context) -> String {
+    IMG.replace_all(html, |found: &Captures| {
+        let tag = &found[0];
+        let attribute = |name: &str| {
+            ATTRIBUTE
+                .captures_iter(tag)
+                .find(|a| a[1].eq_ignore_ascii_case(name))
+                .map(|a| a.get(2).or(a.get(3)).or(a.get(4)).map_or("", |v| v.as_str()).to_owned())
+        };
+        let image = WP_IMAGE
+            .captures(tag)
+            .and_then(|c| c[1].parse::<i64>().ok())
+            .and_then(|id| context.images.get(&id));
+        let (Some(image), Some(src), None) = (image, attribute("src"), attribute("srcset")) else {
+            return tag.to_owned();
+        };
+        let shown = image
+            .sources
+            .iter()
+            .find(|s| src.ends_with(&format!("/{}", s.file)) || src == s.file);
+        let given = attribute("width")
+            .zip(attribute("height"))
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        let Some((width, height)) = given.or(shown.map(|s| (s.width, s.height))) else {
+            return tag.to_owned();
+        };
+        let uploads = context.uploads_url.trim_end_matches('/');
+        let Some(srcset) = images::srcset(&image.sources, &src, width, height, |file| format!("{uploads}/{file}"))
+        else {
+            return tag.to_owned();
+        };
+        let mut tag = tag.to_owned();
+        if given.is_none() {
+            tag.insert_str(4, &format!(r#" width="{width}" height="{height}""#));
+        }
+        let extra = format!(r#" srcset="{}" sizes="{}""#, escape(&srcset), images::sizes(width));
+        IMG_END
+            .replace(&tag, |end: &Captures| format!("<img {}{extra} />", &end[1]))
+            .into_owned()
+    })
+    .into_owned()
 }
 
 /// Gives each `core/shortcode` block's text paragraphs, as WordPress does.
@@ -202,19 +271,22 @@ fn gallery(attributes: &HashMap<String, String>, context: &Context) -> String {
         Some(ids) => ids.split(',').filter_map(|id| id.trim().parse().ok()).collect(),
         None => context.attached.to_vec(),
     };
-    let images: Vec<&Image> = ids.iter().filter_map(|id| context.images.get(id)).collect();
+    let images: Vec<(i64, &Image)> = ids
+        .iter()
+        .filter_map(|id| Some((*id, context.images.get(id)?)))
+        .collect();
     if images.is_empty() {
         return String::new();
     }
     let columns = attributes.get("columns").and_then(|c| c.parse().ok()).unwrap_or(3u8);
     let mut html = format!(r#"<figure class="wp-block-gallery has-nested-images columns-{columns}">"#);
-    for image in images {
+    for (id, image) in images {
         let size = match (image.width, image.height) {
             (Some(w), Some(h)) => format!(r#" width="{w}" height="{h}""#),
             _ => String::new(),
         };
         html.push_str(&format!(
-            r#"<figure class="wp-block-image"><img src="{}" alt="{}"{size} loading="lazy"></figure>"#,
+            r#"<figure class="wp-block-image"><img src="{}" alt="{}"{size} class="wp-image-{id}" loading="lazy"></figure>"#,
             escape(&image.url),
             escape(&image.alt)
         ));
@@ -241,6 +313,7 @@ mod tests {
             &Context {
                 images: &images,
                 attached: &[],
+                uploads_url: "/uploads",
             },
         )
     }
@@ -300,6 +373,7 @@ mod tests {
                     alt: "A".into(),
                     width: Some(10),
                     height: Some(5),
+                    sources: vec![],
                 },
             ),
             (
@@ -309,6 +383,7 @@ mod tests {
                     alt: "B \"q\"".into(),
                     width: None,
                     height: None,
+                    sources: vec![],
                 },
             ),
         ]);
@@ -317,6 +392,7 @@ mod tests {
             &Context {
                 images: &images,
                 attached: &[],
+                uploads_url: "/uploads",
             },
         )
         .content;
@@ -329,12 +405,65 @@ mod tests {
                 r#"[gallery ids=""]"#,
                 &Context {
                     images: &images,
-                    attached: &[]
+                    attached: &[],
+                    uploads_url: "/uploads",
                 }
             )
             .content
             .trim()
             .is_empty()
         );
+    }
+
+    #[test]
+    fn content_images_get_wordpress_srcset() {
+        let up = "http://localhost:8080/wp-content/uploads";
+        let source = |file: &str, width, height| Source {
+            file: format!("2026/12/{file}"),
+            width,
+            height,
+        };
+        let images = HashMap::from([(
+            46,
+            Image {
+                url: format!("{up}/2026/12/photo.jpg"),
+                alt: String::new(),
+                width: Some(2000),
+                height: Some(1333),
+                sources: vec![
+                    source("photo-300x200.jpg", 300, 200),
+                    source("photo-1024x682.jpg", 1024, 682),
+                    source("photo-150x150.jpg", 150, 150),
+                    source("photo-768x512.jpg", 768, 512),
+                    source("photo-1536x1024.jpg", 1536, 1024),
+                    source("photo.jpg", 2000, 1333),
+                ],
+            },
+        )]);
+        let context = Context {
+            images: &images,
+            attached: &[],
+            uploads_url: up,
+        };
+        // WordPress 7.2's `wp_filter_content_tags` gave this image these attributes,
+        // with `loading`, `decoding` and an `auto` size besides, which the CMS leaves out.
+        let html = format!(
+            r#"<!-- wp:image {{"id":46}} --><figure class="wp-block-image"><img src="{up}/2026/12/photo-1024x682.jpg" alt="" class="wp-image-46"/></figure><!-- /wp:image -->"#
+        );
+        assert_eq!(
+            prepare(&html, &context).content,
+            format!(
+                r#"<!-- wp:image {{"id":46}} --><figure class="wp-block-image"><img width="1024" height="682" src="{up}/2026/12/photo-1024x682.jpg" alt="" class="wp-image-46" srcset="{up}/2026/12/photo-1024x682.jpg 1024w, {up}/2026/12/photo-300x200.jpg 300w, {up}/2026/12/photo-768x512.jpg 768w, {up}/2026/12/photo-1536x1024.jpg 1536w, {up}/2026/12/photo.jpg 2000w" sizes="(max-width: 1024px) 100vw, 1024px" /></figure><!-- /wp:image -->"#
+            )
+        );
+        // Another image, an unknown item, and an image with its own srcset stay as they are.
+        for kept in [
+            format!(r#"<img src="{up}/2026/12/other.jpg" class="wp-image-46">"#),
+            format!(r#"<img src="{up}/2026/12/photo.jpg" class="wp-image-47">"#),
+            format!(r#"<img src="{up}/2026/12/photo.jpg" class="wp-image-46" srcset="a.jpg 10w">"#),
+        ] {
+            let html = prepare(&kept, &context).content;
+            assert!(html.contains(&kept) && !html.contains("srcset=\"http"), "{html}");
+        }
     }
 }

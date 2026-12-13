@@ -54,7 +54,15 @@ export default function Post({
                 </header>
                 {featured && (
                     <figure className="featured-image">
-                        <img src={featured.url} alt={featured.alt} />
+                        <img
+                            src={featured.url}
+                            srcSet={featured.srcset ?? undefined}
+                            // As wide as the content column, or the screen when that's narrower.
+                            sizes={featured.srcset ? '(max-width: 720px) 100vw, 720px' : undefined}
+                            alt={featured.alt}
+                            width={featured.width ?? undefined}
+                            height={featured.height ?? undefined}
+                        />
                     </figure>
                 )}
                 <div className="entry-content" dangerouslySetInnerHTML={{ __html: html }} />

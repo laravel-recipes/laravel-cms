@@ -1,6 +1,7 @@
 //! The public site's content: entries, the site's settings and its menu.
 
 pub mod blocks;
+pub mod images;
 pub mod pages;
 pub mod render;
 pub mod seo;
@@ -126,20 +127,56 @@ pub struct Media {
     pub alt: String,
     pub width: Option<i64>,
     pub height: Option<i64>,
+    /// The resized copies WordPress or the CMS made of it, by size name.
+    #[db(json)]
+    pub sizes: Option<Value>,
+}
+
+/// An image as a layout shows it at full size, with the browser free to load a
+/// smaller copy from `srcset`.
+#[derive(Clone, Serialize)]
+pub struct ShownImage {
+    pub url: String,
+    pub alt: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub srcset: Option<String>,
+    pub sizes: Option<String>,
 }
 
 impl Media {
+    pub fn sources(&self) -> Vec<images::Source> {
+        images::sources(&self.file, self.width, self.height, self.sizes.as_ref())
+    }
+
+    /// The image at full size, as WordPress's featured images show it.
+    pub fn shown(&self, site: &Site) -> ShownImage {
+        let srcset = match (self.width, self.height) {
+            (Some(w), Some(h)) => images::srcset(&self.sources(), &self.file, w, h, |file| site.media_url(file)),
+            _ => None,
+        };
+        ShownImage {
+            url: site.media_url(&self.file),
+            alt: self.alt.clone(),
+            width: self.width,
+            height: self.height,
+            sizes: srcset.as_ref().and(self.width).map(images::sizes),
+            srcset,
+        }
+    }
+
     /// The images attached to an entry, plus any others it names by ID.
     pub async fn for_entry(entry_id: i64, ids: &[i64]) -> laravel::Result<Vec<Self>> {
         let mut media: Vec<Self> =
-            db::query!("SELECT id, file, alt, width, height FROM media WHERE entry_id = {entry_id} ORDER BY id")
+            db::query!("SELECT id, file, alt, width, height, sizes FROM media WHERE entry_id = {entry_id} ORDER BY id")
                 .select_as()
                 .await?;
         for &id in ids {
             if media.iter().all(|m| m.id != id) {
-                let found: Option<Self> = db::query!("SELECT id, file, alt, width, height FROM media WHERE id = {id}")
-                    .select_one_as()
-                    .await?;
+                let found: Option<Self> =
+                    db::query!("SELECT id, file, alt, width, height, sizes FROM media WHERE id = {id}")
+                        .select_one_as()
+                        .await?;
                 media.extend(found);
             }
         }
@@ -220,6 +257,9 @@ pub struct Site {
     /// Yoast's settings, by name such as `seo_title_post`.
     #[serde(skip)]
     pub seo: HashMap<String, String>,
+    /// The sizes uploads get resized copies in, from WordPress's Media settings.
+    #[serde(skip)]
+    pub image_sizes: Vec<images::ImageSize>,
 }
 
 impl Site {
@@ -272,6 +312,9 @@ impl Site {
             comments: CommentRules::new(&|key| settings.get(key).and_then(Value::as_str).map(str::to_owned)),
             admin_email: text("admin_email"),
             timezone: timezone(&text("timezone_string"), &text("gmt_offset")),
+            image_sizes: images::ImageSize::for_site(&|key| {
+                settings.get(key).and_then(Value::as_str).map(str::to_owned)
+            }),
             seo: settings
                 .iter()
                 .filter(|(key, _)| key.starts_with("seo_"))

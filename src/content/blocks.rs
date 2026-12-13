@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use regex::Regex;
 use serde::Serialize;
 
-use super::{Media, MenuItem, Site, term_path};
+use super::{Media, MenuItem, ShownImage, Site, term_path};
 
 /// How many recent comments Latest Comments can choose from.
 const RECENT_COMMENTS: i64 = 20;
@@ -59,17 +59,9 @@ pub struct Listed {
     author: Option<i64>,
     categories: Vec<i64>,
     tags: Vec<i64>,
-    featured: Option<Featured>,
+    featured: Option<ShownImage>,
     /// Its approved comments.
     comment_count: i64,
-}
-
-#[derive(Serialize)]
-struct Featured {
-    url: String,
-    alt: String,
-    width: Option<i64>,
-    height: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -205,7 +197,7 @@ impl BlockData {
             }
         };
         let featured: Vec<Media> = db::query!(
-            "SELECT id, file, alt, width, height FROM media WHERE id IN (
+            "SELECT id, file, alt, width, height, sizes FROM media WHERE id IN (
                 SELECT featured_media_id FROM entries WHERE status = 'publish' AND featured_media_id IS NOT NULL)"
         )
         .select_as()
@@ -283,12 +275,7 @@ impl BlockData {
                 featured: row
                     .featured_media_id
                     .and_then(|id| featured.get(&id))
-                    .map(|m| Featured {
-                        url: site.media_url(&m.file),
-                        alt: m.alt.clone(),
-                        width: m.width,
-                        height: m.height,
-                    }),
+                    .map(|m| m.shown(site)),
                 comment_count: comment_counts.get(&row.id).copied().unwrap_or(0),
                 id: row.id,
                 parent: row.parent_id,

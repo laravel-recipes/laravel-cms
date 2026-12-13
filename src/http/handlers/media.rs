@@ -15,7 +15,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::config::services::WordPress;
-use crate::content::{Site, pages};
+use crate::content::{Site, images, pages};
 use crate::http::handlers::admin_entries::{can_edit, locked, slug};
 use crate::models::User;
 
@@ -138,20 +138,59 @@ pub async fn store(user: Authenticated<User>, Valid(form): Valid<Upload>) -> lar
         name if name.is_empty() => "file".to_owned(),
         name => name.chars().take(100).collect(),
     };
+    // Images get WordPress's resized copies, made off the request's thread.
+    let made = match form.file.content_type().is_some_and(|mime| mime.starts_with("image/")) {
+        true => {
+            let bytes = tokio::fs::read(form.file.path()).await?;
+            let sizes = site.image_sizes.clone();
+            tokio::task::spawn_blocking(move || images::make(&bytes, &sizes))
+                .await
+                .map_err(|e| laravel::Error::msg(e.to_string()))?
+        }
+        false => None,
+    };
+    let suffixes: Vec<&str> = made.iter().flat_map(|m| &m.copies).map(|c| c.suffix.as_str()).collect();
+
+    // A name is taken when the original or any of its copies would overwrite a file.
     let disk = storage::disk(DISK)?;
-    let mut name = format!("{base}.{extension}");
+    let mut stem = base.clone();
     for n in 1.. {
-        let file = format!("{folder}/{name}");
-        let taken: Option<i64> = db::query!("SELECT id FROM media WHERE file = {file}").scalar().await?;
-        if taken.is_none() && disk.missing(&file).await? {
+        let mut files = vec![format!("{folder}/{stem}.{extension}")];
+        files.extend(
+            suffixes
+                .iter()
+                .map(|suffix| format!("{folder}/{stem}{suffix}.{extension}")),
+        );
+        let mut free = true;
+        for file in &files {
+            let taken: Option<i64> = db::query!("SELECT id FROM media WHERE file = {file}").scalar().await?;
+            if taken.is_some() || disk.exists(file).await? {
+                free = false;
+                break;
+            }
+        }
+        if free {
             break;
         }
-        name = format!("{base}-{n}.{extension}");
+        stem = format!("{base}-{n}");
     }
-    let file = form.file.store_as(&folder, &name).disk(DISK).await?;
-    let (width, height) = match imagesize::size(form.file.path()) {
-        Ok(size) => (Some(size.width as i64), Some(size.height as i64)),
-        Err(_) => (None, None),
+    let file = form
+        .file
+        .store_as(&folder, format!("{stem}.{extension}"))
+        .disk(DISK)
+        .await?;
+    for copy in made.iter().flat_map(|m| &m.copies) {
+        disk.put(
+            &format!("{folder}/{stem}{}.{extension}", copy.suffix),
+            copy.bytes.as_slice(),
+        )
+        .await?;
+    }
+    let sizes = made.as_ref().map(|m| m.sizes_for(&stem, &extension));
+    let (width, height) = match (&made, imagesize::size(form.file.path())) {
+        (Some(made), _) => (Some(made.width), Some(made.height)),
+        (None, Ok(size)) => (Some(size.width as i64), Some(size.height as i64)),
+        (None, Err(_)) => (None, None),
     };
     let entry_id = match form.entry_id {
         Some(id) => attachable(&user, id).await?,
@@ -163,7 +202,7 @@ pub async fn store(user: Authenticated<User>, Valid(form): Valid<Upload>) -> lar
             values! {
                 slug: base.as_str(), title: title.as_str(), file: file.as_str(),
                 mime_type: form.file.content_type().unwrap_or("application/octet-stream"),
-                alt: "", caption: "", description: "", width: width, height: height,
+                alt: "", caption: "", description: "", width: width, height: height, sizes: sizes,
                 author_id: user.id as i64, entry_id: entry_id, created_at: now.clone(), updated_at: now,
             },
             "id",
@@ -222,12 +261,15 @@ pub async fn update(
 /// Deletes an item and its file. Entries using it as their featured image lose
 /// it, as in WordPress.
 pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let file = editable(&user, id).await?;
+    let item = editable(&user, id).await?;
     if let Some(reason) = locked() {
         invalid!(alt => reason);
     }
     let shown = shown(id).await?;
-    storage::disk(DISK)?.delete(&file).await?;
+    let disk = storage::disk(DISK)?;
+    for file in std::iter::once(item.file.clone()).chain(resized_copies(&item)) {
+        disk.delete(&file).await?;
+    }
     db::table("entries")
         .filter(col("featured_media_id").eq(id))
         .update(values! { featured_media_id: None::<i64> })
@@ -250,19 +292,24 @@ async fn shown(id: i64) -> laravel::Result<bool> {
     Ok(found.is_some())
 }
 
-/// The item's file, when this user may change it.
-async fn editable(user: &User, id: i64) -> laravel::Result<String> {
+/// The item's files, when this user may change it.
+async fn editable(user: &User, id: i64) -> laravel::Result<Stored> {
     uploader(user)?;
     #[derive(db::FromRow)]
     struct Owned {
         file: String,
+        #[db(json)]
+        sizes: Option<serde_json::Value>,
         author_id: Option<i64>,
     }
-    let found: Option<Owned> = db::query!("SELECT file, author_id FROM media WHERE id = {id}")
+    let found: Option<Owned> = db::query!("SELECT file, sizes, author_id FROM media WHERE id = {id}")
         .select_one_as()
         .await?;
     match found {
-        Some(owned) if can_edit(user, owned.author_id) => Ok(owned.file),
+        Some(owned) if can_edit(user, owned.author_id) => Ok(Stored {
+            file: owned.file,
+            sizes: owned.sizes,
+        }),
         Some(_) => laravel::abort!(403),
         None => laravel::abort!(404),
     }

@@ -279,8 +279,14 @@ async fn editors_upload_media_and_set_featured_images(app: Application) -> larav
     let contributor = person("cy", "contributor").await?;
     seed(&editor).await?;
 
-    // Two uploads with the same name from post 20's edit screen.
-    for _ in 0..2 {
+    // A file already named like the first upload's 300x225 copy, so the second
+    // `boiler-room-1` takes the next name.
+    let folder = Timestamp::now().strftime("%Y/%m").to_string();
+    disk.put(&format!("{folder}/boiler-room-1-300x225.png"), "someone else's")
+        .await?;
+
+    // Three uploads with the same name from post 20's edit screen.
+    for _ in 0..3 {
         app.post("/admin/media")
             .attach("file", Attachment::fake_image("Boiler Room.png", 640, 480))
             .form([("entry_id", "20")])
@@ -291,10 +297,10 @@ async fn editors_upload_media_and_set_featured_images(app: Application) -> larav
     let stored: Vec<Stored> = db::query!("SELECT id, file, mime_type, width, height, entry_id FROM media ORDER BY id")
         .select_as()
         .await?;
-    assert_eq!(stored.len(), 2);
-    let folder = Timestamp::now().strftime("%Y/%m").to_string();
+    assert_eq!(stored.len(), 3);
     assert_eq!(stored[0].file, format!("{folder}/boiler-room.png"));
-    assert_eq!(stored[1].file, format!("{folder}/boiler-room-1.png"));
+    assert_eq!(stored[1].file, format!("{folder}/boiler-room-2.png"));
+    assert_eq!(stored[2].file, format!("{folder}/boiler-room-3.png"));
     assert_eq!(
         (
             stored[0].mime_type.as_str(),
@@ -305,6 +311,29 @@ async fn editors_upload_media_and_set_featured_images(app: Application) -> larav
         ("image/png", Some(640), Some(480), Some(20))
     );
     disk.assert_exists(&stored[1].file).await;
+
+    // Each gets WordPress's copies under the default Media settings: a 300x225
+    // medium and a cropped 150x150 thumbnail, and nothing enlarged.
+    let first = stored[0].id;
+    let sizes: Option<Value> = db::query!("SELECT sizes FROM media WHERE id = {first}")
+        .scalar()
+        .await?;
+    assert_eq!(
+        sizes,
+        Some(json!({
+            "medium": { "file": "boiler-room-300x225.png", "width": 300, "height": 225, "mime_type": "image/png" },
+            "thumbnail": { "file": "boiler-room-150x150.png", "width": 150, "height": 150, "mime_type": "image/png" },
+        }))
+    );
+    for copy in [
+        "boiler-room-300x225.png",
+        "boiler-room-150x150.png",
+        "boiler-room-2-300x225.png",
+    ] {
+        disk.assert_exists(&format!("{folder}/{copy}")).await;
+    }
+    disk.assert_contents(&format!("{folder}/boiler-room-1-300x225.png"), "someone else's")
+        .await;
 
     // Only real images, video, audio and PDFs, and not from contributors.
     app.post("/admin/media")
@@ -336,7 +365,14 @@ async fn editors_upload_media_and_set_featured_images(app: Application) -> larav
         .await
         .assert_redirect();
     let page = app.get("/hello/").await.assert_ok().text();
-    assert!(page.contains(r#"/boiler-room.png" alt="The boiler room"/>"#), "{page}");
+    assert!(page.contains(r#"alt="The boiler room""#), "{page}");
+    // The browser may load the medium copy, the square thumbnail being another shape.
+    assert!(
+        page.contains(&format!("/{folder}/boiler-room.png 640w, "))
+            && page.contains(&format!("/{folder}/boiler-room-300x225.png 300w\"")),
+        "{page}"
+    );
+    assert!(page.contains(r#"sizes="(max-width: 720px) 100vw, 720px""#), "{page}");
     app.get("/admin/entries/20/edit")
         .acting_as(&editor)
         .await
@@ -349,6 +385,8 @@ async fn editors_upload_media_and_set_featured_images(app: Application) -> larav
         .await
         .assert_redirect();
     disk.assert_missing(&stored[0].file).await;
+    disk.assert_missing(&format!("{folder}/boiler-room-300x225.png")).await;
+    disk.assert_missing(&format!("{folder}/boiler-room-150x150.png")).await;
     let featured: Option<Option<i64>> = db::query!("SELECT featured_media_id FROM entries WHERE id = 20")
         .scalar()
         .await?;
