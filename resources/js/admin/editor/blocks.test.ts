@@ -3,13 +3,20 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Editor, getSchema } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
-import { describe, expect, test } from 'vite-plus/test';
+import { afterEach, describe, expect, test } from 'vite-plus/test';
 import { load, toContent, toDocument } from './blocks';
 import { colorMark, colorsOf, extensions, insertable, slashQuery } from './extensions';
 
 const schema = getSchema(extensions);
 const roundTrip = (content: string) => toContent(schema.nodeFromJSON(toDocument(content, schema)));
 const types = (content: string) => (toDocument(content, schema).content ?? []).map((node) => node.type);
+
+// Editors a test opens through a helper, destroyed after it. A live ProseMirror view flushes its
+// DOM observer 20ms after a change, and if that runs after the test environment is torn down,
+// it throws because `document` is gone.
+const opened: Editor[] = [];
+const open = (editor: Editor) => (opened.push(editor), editor);
+afterEach(() => opened.splice(0).forEach((editor) => editor.destroy()));
 
 // Gutenberg's block fixtures, which `npm run fixtures` downloads.
 const fixtures = join(process.cwd(), 'storage/fixtures/gutenberg/blocks');
@@ -180,7 +187,7 @@ test('the inserter adds a block after the current one, or in place of an empty p
 test('the slash inserter opens only for a slash alone in a paragraph, and its block replaces the paragraph', () => {
     const paragraph = (text: string) => `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->`;
     const at = (content: string, offset = 0) => {
-        const editor = new Editor({ extensions, content: toDocument(content, schema) });
+        const editor = open(new Editor({ extensions, content: toDocument(content, schema) }));
         editor.commands.setTextSelection(editor.state.doc.content.size - 1 - offset);
         return editor;
     };
@@ -319,7 +326,7 @@ test('undo takes back edits but never the content the editor opened with', () =>
 
 test("block colors are written as WordPress's color support writes them, and clearing them restores the block", () => {
     const at = (content: string) => {
-        const editor = new Editor({ extensions });
+        const editor = open(new Editor({ extensions }));
         load(editor, content);
         editor.commands.setTextSelection(2);
         return editor;
