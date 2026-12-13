@@ -18,6 +18,8 @@ pub struct Entry {
     pub id: i64,
     #[db(rename = "type")]
     pub kind: String,
+    #[serde(skip)]
+    pub status: String,
     pub path: Option<String>,
     pub title: String,
     #[serde(skip)]
@@ -30,15 +32,31 @@ pub struct Entry {
     pub seo_noindex: bool,
     /// The WordPress page template it was given, such as `page-no-title`.
     pub template: Option<String>,
+    /// Custom fields by meta key, and whether the entry takes comments.
+    #[serde(skip)]
+    #[db(json)]
+    pub fields: Value,
     #[serde(skip)]
     pub published_at: Option<Timestamp>,
 }
 
 impl Entry {
+    /// Whether visitors may comment on the entry now, by its own setting and the site's.
+    pub fn takes_comments(&self, site: &Site) -> bool {
+        let rules = &site.comments;
+        let open = self.fields.get("comment_status").and_then(Value::as_str) == Some("open");
+        let too_old = match (rules.close_after_days, self.published_at) {
+            (Some(days), Some(at)) => laravel::now().timestamp().as_second() - at.as_second() > days * 86_400,
+            _ => false,
+        };
+        // Comments that need an account can't be posted on the cookieless public pages.
+        self.status == "publish" && open && !too_old && !rules.registration
+    }
+
     pub async fn published_at_path(path: &str) -> laravel::Result<Option<Self>> {
         db::query!(
-            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, template, published_at
+            "SELECT id, type, status, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, template, fields, published_at
              FROM entries WHERE path = {path} AND status = 'publish'"
         )
         .select_one_as()
@@ -47,8 +65,8 @@ impl Entry {
 
     pub async fn published(id: i64) -> laravel::Result<Option<Self>> {
         db::query!(
-            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, template, published_at
+            "SELECT id, type, status, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, template, fields, published_at
              FROM entries WHERE id = {id} AND status = 'publish'"
         )
         .select_one_as()
@@ -59,8 +77,8 @@ impl Entry {
     /// An entry someone may share with a signed link: published or private, with a URL.
     pub async fn shareable(id: i64) -> laravel::Result<Option<Self>> {
         db::query!(
-            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, template, published_at
+            "SELECT id, type, status, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, template, fields, published_at
              FROM entries WHERE id = {id} AND status IN ('publish', 'private') AND path IS NOT NULL"
         )
         .select_one_as()
@@ -69,8 +87,8 @@ impl Entry {
 
     pub async fn public() -> laravel::Result<Vec<Self>> {
         db::query!(
-            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, template, published_at
+            "SELECT id, type, status, path, title, content, author_id, featured_media_id, seo_title, seo_description,
+                    seo_canonical, seo_noindex, template, fields, published_at
              FROM entries WHERE status = 'publish' AND path IS NOT NULL ORDER BY id"
         )
         .select_as()
@@ -188,6 +206,12 @@ pub struct Site {
     /// Whether comments show newest first.
     #[serde(skip)]
     pub comments_newest_first: bool,
+    /// Who may comment, and which comments wait for a moderator.
+    #[serde(skip)]
+    pub comments: CommentRules,
+    /// Where WordPress sends the site's notices, such as comments to moderate.
+    #[serde(skip)]
+    pub admin_email: String,
     /// The site's time zone, in which WordPress shows and groups dates.
     #[serde(skip)]
     pub timezone: TimeZone,
@@ -243,6 +267,8 @@ impl Site {
                     .unwrap_or(5),
             },
             comments_newest_first: text("comment_order") == "desc",
+            comments: CommentRules::new(&|key| settings.get(key).and_then(Value::as_str).map(str::to_owned)),
+            admin_email: text("admin_email"),
             timezone: timezone(&text("timezone_string"), &text("gmt_offset")),
             seo: settings
                 .iter()
@@ -285,6 +311,58 @@ impl Site {
     /// A date as the site shows it, such as `December 10, 2026`.
     pub fn date(&self, at: Timestamp) -> String {
         self.local(at).strftime("%B %-d, %Y").to_string()
+    }
+}
+
+/// WordPress's discussion settings, with its defaults for the ones a site didn't send.
+#[derive(Default)]
+pub struct CommentRules {
+    /// Every comment waits for a moderator.
+    pub moderation: bool,
+    /// A commenter's first comment waits; later ones under the same name and email don't.
+    pub previously_approved: bool,
+    /// Comments with more links than this wait.
+    pub max_links: usize,
+    /// Only logged-in users may comment.
+    pub registration: bool,
+    pub require_name_email: bool,
+    /// Posts stop taking comments this many days after they're published.
+    pub close_after_days: Option<i64>,
+    /// Words that hold a comment for moderation, or mark it as spam.
+    pub moderation_keys: Vec<String>,
+    pub disallowed_keys: Vec<String>,
+    /// Email the moderators about held comments, and authors about approved ones.
+    pub notify_moderators: bool,
+    pub notify_authors: bool,
+}
+
+impl CommentRules {
+    fn new(setting: &dyn Fn(&str) -> Option<String>) -> Self {
+        let flag = |key: &str, default: bool| setting(key).map_or(default, |value| value == "1");
+        let words = |key: &str| {
+            setting(key)
+                .unwrap_or_default()
+                .lines()
+                .map(|word| word.trim().to_lowercase())
+                .filter(|word| !word.is_empty())
+                .collect()
+        };
+        Self {
+            moderation: flag("comment_moderation", false),
+            previously_approved: flag("comment_previously_approved", true),
+            max_links: setting("comment_max_links").and_then(|n| n.parse().ok()).unwrap_or(2),
+            registration: flag("comment_registration", false),
+            require_name_email: flag("require_name_email", true),
+            close_after_days: flag("close_comments_for_old_posts", false).then(|| {
+                setting("close_comments_days_old")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(14)
+            }),
+            moderation_keys: words("moderation_keys"),
+            disallowed_keys: words("disallowed_keys"),
+            notify_moderators: flag("moderation_notify", true),
+            notify_authors: flag("comments_notify", true),
+        }
     }
 }
 

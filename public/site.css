@@ -399,6 +399,45 @@ body .wp-block-gallery {
 .page-numbers.current {
     font-weight: 700;
 }
+/* The comment form: the layouts' and the Comments Form block's. */
+.comment-respond {
+    margin-top: 40px;
+}
+.comment-form p {
+    margin: 0 0 16px;
+}
+.comment-form label {
+    display: block;
+    margin-bottom: 4px;
+    font-weight: 600;
+}
+.comment-form .comment-notes {
+    color: var(--muted);
+    font-size: 15px;
+}
+.comment-form textarea,
+.comment-form input[type='text'],
+.comment-form input[type='email'],
+.comment-form input[type='url'] {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font: inherit;
+}
+.comment-form input[type='submit'] {
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+}
+.comment-form [hidden] {
+    display: none;
+}
 /* Search: the layouts' form and the Search block. */
 .search-form,
 .wp-block-search__inside-wrapper {

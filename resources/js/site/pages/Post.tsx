@@ -1,10 +1,12 @@
+import { commentForm } from '../blocks/comments';
 import SiteLayout from '../layouts/SiteLayout';
 import type { Comment, EntryLayoutProps } from '../types';
 
 /**
  * A post: its title, date, author and categories, its content, its tags, links
- * to the posts before and after it, and its comments. Custom types use it too,
- * unless they're given a layout of their own in `render.tsx`.
+ * to the posts before and after it, its comments, and a form to add one when it
+ * takes them. Custom types use it too, unless they're given a layout of their
+ * own in `render.tsx`.
  */
 export default function Post({
     head,
@@ -13,6 +15,7 @@ export default function Post({
     date,
     featured,
     comments,
+    respond,
     html,
     css,
     listed,
@@ -86,6 +89,7 @@ export default function Post({
                     <CommentList comments={comments} parent={null} />
                 </section>
             )}
+            {respond && <div className="comment-form" dangerouslySetInnerHTML={{ __html: commentForm(respond) }} />}
         </SiteLayout>
     );
 }

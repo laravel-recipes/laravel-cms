@@ -323,8 +323,17 @@ test('the Comment Template threads comments in the markup WordPress 7.2 gives', 
     expect(deep.html).toBe(
         `<div class="wp-block-comments">${title}<ol class="wp-block-comment-template">${ana}<ol>${ben(2)}<ol>${admin(3)}</li></ol></li></ol></li>${cy}</li></ol></div>`,
     );
-    // The form waits for comment posting, so the page names it.
-    expect([...deep.unrendered]).toEqual(['block core/post-comments-form']);
+    // An entry that doesn't take comments has no form, as in WordPress.
+    expect([...deep.unrendered]).toEqual([]);
+    // One that does has WordPress's form, posting to the CMS.
+    const open = render(content, {
+        data: emptyData(),
+        entry: { ...entry, respond: { action: '/-/comments', entry: 43, required: true } },
+    }).html;
+    expect(open).toContain(
+        '<div id="respond" class="comment-respond wp-block-post-comments-form"><h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3><form action="/-/comments" method="post" id="commentform" class="comment-form">',
+    );
+    expect(open).toContain('<input type="hidden" name="comment_post_ID" value="43" id="comment_post_ID" />');
     // Two levels deep, Ben's reply follows inside Ben's comment, at Ben's depth.
     expect(render(content, { data: { ...emptyData(), comment_depth: 2 }, entry }).html).toContain(
         `${ana}<ol>${ben(2)}${admin(2)}</li></li></ol></li>${cy}</li>`,

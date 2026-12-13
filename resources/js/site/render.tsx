@@ -13,6 +13,7 @@ import './blocks/comments';
 import { listed } from './blocks/query';
 import { render } from './blocks/render';
 import Archive from './pages/Archive';
+import Message from './pages/Message';
 import NotFound from './pages/NotFound';
 import Page from './pages/Page';
 import Post from './pages/Post';
@@ -36,7 +37,7 @@ export function renderPage(request: PageRequest, data: BlockData): PageResult {
             const props = request.props;
             const Layout = entryLayouts[props.entry.template ?? ''] ?? entryLayouts[props.entry.kind] ?? Post;
             const draw = (pageOf: Record<string, number>, paginated?: Map<string, number>) => {
-                const entry = { ...props.entry, comments: props.comments };
+                const entry = { ...props.entry, comments: props.comments, respond: props.respond };
                 const content = render(props.content, { data, entry, pageOf, paginated });
                 return { content, html: html(entryPage(Layout, props, content, data)) };
             };
@@ -69,6 +70,13 @@ export function renderPage(request: PageRequest, data: BlockData): PageResult {
                 variants: [],
             };
         }
+        case 'message':
+            return {
+                path: request.path,
+                html: html(<Message {...request.props} />),
+                unrendered: [],
+                variants: [],
+            };
         case 'not_found':
             return {
                 path: request.path,

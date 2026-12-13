@@ -66,6 +66,8 @@ pub struct WpPost {
     /// The post's permalink with `%postname%` left in, when the reader sees it.
     pub permalink_template: Option<String>,
     pub post_modified_gmt: String,
+    /// `open` or `closed`: whether the post takes new comments.
+    pub comment_status: String,
 }
 
 #[derive(db::FromRow)]

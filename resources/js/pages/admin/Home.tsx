@@ -3,9 +3,11 @@ import { Head, Link } from '@inertiajs/react';
 interface Props {
     name: string;
     role: string;
+    /** Comments waiting for moderation, for those who moderate them. */
+    pending: number | null;
 }
 
-export default function Home({ name, role }: Props) {
+export default function Home({ name, role, pending }: Props) {
     return (
         <>
             <Head title="Admin" />
@@ -16,6 +18,14 @@ export default function Home({ name, role }: Props) {
                         You're logged in as {/^[aeiou]/.test(role) ? 'an' : 'a'} {role}. The rest of the admin comes
                         next.
                     </p>
+                    {pending !== null && (
+                        <p className="text-sm">
+                            <Link href="/admin/comments" className="font-medium underline">
+                                Comments
+                            </Link>
+                            {pending > 0 && <span className="text-[#706f6c]"> · {pending} waiting for approval</span>}
+                        </p>
+                    )}
                     <Link
                         href="/admin/logout"
                         method="post"

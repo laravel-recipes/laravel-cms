@@ -89,6 +89,17 @@ const SETTINGS: &[&str] = &[
     "thread_comments",
     "thread_comments_depth",
     "comment_order",
+    "comment_moderation",
+    "comment_previously_approved",
+    "comment_max_links",
+    "comment_registration",
+    "require_name_email",
+    "close_comments_for_old_posts",
+    "close_comments_days_old",
+    "moderation_keys",
+    "disallowed_keys",
+    "comments_notify",
+    "moderation_notify",
     "default_category",
     "blog_public",
     "site_icon",
@@ -152,6 +163,8 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
     if let Some(ids) = redirect_ids {
         prune("redirects", &ids, &mut report).await?;
     }
+
+    resume_ids().await?;
 
     let old_slugs = snapshot
         .meta
@@ -280,6 +293,11 @@ async fn import_entries<'a>(
                     add_field(&mut fields, key, value);
                 }
             }
+        }
+
+        // Whether the entry takes comments has no column yet, so it's kept with the fields.
+        if !post.comment_status.is_empty() {
+            fields.insert("comment_status".to_owned(), Value::from(post.comment_status.as_str()));
         }
 
         // Other types' content isn't a page body. Contact Form 7, for one, stores
@@ -704,6 +722,29 @@ async fn prune(table: &'static str, kept: &BTreeSet<i64>, report: &mut Report) -
     if !stale.is_empty() {
         report.removed.insert(table, stale.len());
     }
+    Ok(())
+}
+
+/// Rows the import writes keep WordPress's IDs, which Postgres's ID sequences don't
+/// see, so they're moved past the highest ID. Then rows the CMS creates itself, such
+/// as comments, get new IDs. MySQL moves its auto-increment counters itself.
+async fn resume_ids() -> laravel::Result<()> {
+    if db::default_connection()?.driver() != db::Driver::Postgres {
+        return Ok(());
+    }
+    db::query!(
+        "SELECT setval(pg_get_serial_sequence('users', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM users;
+         SELECT setval(pg_get_serial_sequence('entries', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM entries;
+         SELECT setval(pg_get_serial_sequence('entry_revisions', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM entry_revisions;
+         SELECT setval(pg_get_serial_sequence('media', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM media;
+         SELECT setval(pg_get_serial_sequence('terms', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM terms;
+         SELECT setval(pg_get_serial_sequence('menus', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM menus;
+         SELECT setval(pg_get_serial_sequence('menu_items', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM menu_items;
+         SELECT setval(pg_get_serial_sequence('comments', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM comments;
+         SELECT setval(pg_get_serial_sequence('redirects', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM redirects;"
+    )
+    .unprepared()
+    .await?;
     Ok(())
 }
 

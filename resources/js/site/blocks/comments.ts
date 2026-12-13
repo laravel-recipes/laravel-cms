@@ -4,12 +4,11 @@
  *
  * Public pages are static, so a few parts render nothing on purpose: avatars (a
  * request to Gravatar), edit links (they're for logged-in editors), and reply
- * links and pagination, which need comment posting and paged comments. The
- * Comments Form block has no component until the CMS accepts comments, so pages
- * that use it name it as unrendered.
+ * links and pagination, which need replies and paged comments. The comment form
+ * posts to the CMS without a cookie, so it has no box to remember the commenter.
  */
 
-import type { Comment } from '../types';
+import type { Comment, Respond } from '../types';
 import { esc, flag, heading, phpDate, string, textAlign, wrapper } from './dynamic';
 import { listed } from './query';
 import type { BlockContext } from './render';
@@ -133,6 +132,41 @@ register('core/comment-content', ({ attrs, context }) => {
         return '';
     }
     return `<div ${wrapper(attrs, 'comment-content', [textAlign(attrs)])}>${comment.html}</div>`;
+});
+
+/**
+ * WordPress's comment form, posting to the CMS. `classes` is its wrapper's class
+ * attribute. Its hidden `trap` field catches bots, which fill in every field.
+ */
+export function commentForm(respond: Respond, classes = 'class="comment-respond"'): string {
+    const star = respond.required ? ' <span class="required">*</span>' : '';
+    const required = respond.required ? ' required' : '';
+    const notes = respond.required
+        ? ' <span class="required-field-message">Required fields are marked <span class="required">*</span></span>'
+        : '';
+    return (
+        `<div id="respond" ${classes}>` +
+        '<h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3>' +
+        `<form action="${esc(respond.action)}" method="post" id="commentform" class="comment-form">` +
+        `<p class="comment-notes"><span id="email-notes">Your email address will not be published.</span>${notes}</p>` +
+        '<p class="comment-form-comment"><label for="comment">Comment <span class="required">*</span></label> <textarea id="comment" name="comment" cols="45" rows="8" maxlength="65525" required></textarea></p>' +
+        `<p class="comment-form-author"><label for="author">Name${star}</label> <input id="author" name="author" type="text" value="" size="30" maxlength="245" autocomplete="name"${required} /></p>\n` +
+        `<p class="comment-form-email"><label for="email">Email${star}</label> <input id="email" name="email" type="email" value="" size="30" maxlength="100" aria-describedby="email-notes" autocomplete="email"${required} /></p>\n` +
+        '<p class="comment-form-url"><label for="url">Website</label> <input id="url" name="url" type="url" value="" size="30" maxlength="200" autocomplete="url" /></p>\n' +
+        '<p class="comment-form-trap" hidden><label for="trap">Leave this empty</label> <input id="trap" name="trap" type="text" value="" tabindex="-1" autocomplete="off" /></p>\n' +
+        '<p class="form-submit wp-block-button"><input name="submit" type="submit" id="submit" class="wp-block-button__link wp-element-button" value="Post Comment" /> ' +
+        `<input type="hidden" name="comment_post_ID" value="${respond.entry}" id="comment_post_ID" />\n` +
+        '<input type="hidden" name="comment_parent" id="comment_parent" value="0" />\n' +
+        '</p></form></div>'
+    );
+}
+
+// The form shows only on an entry that takes comments, as in WordPress.
+register('core/post-comments-form', ({ attrs, context }) => {
+    const respond = context.entry?.respond;
+    return respond
+        ? commentForm(respond, wrapper(attrs, 'post-comments-form', ['comment-respond', textAlign(attrs)]))
+        : '';
 });
 
 // Parts that render nothing on static pages; see the top of this file.

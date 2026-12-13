@@ -391,6 +391,23 @@ pub async fn search(site: &Site, terms: &str, page: u64) -> laravel::Result<Opti
     Ok(Some(draw(site, vec![draft], Some(&ids)).await?.remove(0)))
 }
 
+/// A short page that tells a visitor what happened, such as after posting a
+/// comment, rendered for each request. `html` is the message, as HTML.
+pub async fn message(site: &Site, status: u16, title: &str, html: &str) -> laravel::Result<Page> {
+    let head = Head {
+        title: format!("{title} - {}", site.name),
+        description: None,
+        canonical: None,
+        noindex: true,
+    };
+    let draft = Draft::new(
+        status,
+        "message",
+        json!({ "head": head, "site": site, "title": title, "html": html }),
+    )?;
+    Ok(draw(site, vec![draft], Some(&[])).await?.remove(0))
+}
+
 /// The page for URLs with nothing on them, as last rendered.
 pub async fn not_found(site: &Site) -> laravel::Result<Page> {
     match Page::stored(NOT_FOUND).await? {
@@ -494,6 +511,11 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
         })
         .collect();
 
+    // Where its comment form posts, when it takes comments.
+    let respond = entry
+        .takes_comments(site)
+        .then(|| json!({ "action": "/-/comments", "entry": entry.id, "required": site.comments.require_name_email }));
+
     let head = entry_head(site, &entry, None);
     let entry_date = entry.published_at.map(|at| site.date(at));
     let date = entry_date.clone().filter(|_| entry.kind == "post");
@@ -511,6 +533,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
             "featured": featured,
             "content": prepared.content,
             "comments": comments,
+            "respond": respond,
         }),
     )?;
     draft.unrendered = prepared.unrendered;
@@ -827,7 +850,7 @@ fn archive_head(site: &Site, kind: &str, vars: &seo::Vars<'_>) -> Head {
 
 /// A URL path on the site's own host: the request's during a request, and
 /// `APP_URL`'s when pages render outside one.
-fn absolute(path: &str) -> String {
+pub fn absolute(path: &str) -> String {
     // Joined by hand, since the framework drops the trailing slash from a
     // relative path, and WordPress's URLs keep it.
     format!("{}{path}", laravel::url::to("/").trim_end_matches('/'))

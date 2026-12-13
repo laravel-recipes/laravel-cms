@@ -34,6 +34,14 @@ export interface Comment {
     html: string;
 }
 
+/** Where an entry's comment form posts, when the entry takes comments. */
+export interface Respond {
+    action: string;
+    entry: number;
+    /** Whether commenters must give their name and email. */
+    required: boolean;
+}
+
 export interface EntryProps {
     head: Head;
     site: Site;
@@ -43,6 +51,7 @@ export interface EntryProps {
     /** The entry's content in WordPress's block format, with shortcodes already rendered. */
     content: string;
     comments: Comment[];
+    respond: Respond | null;
 }
 
 /** What every entry layout gets: the entry's props, its rendered content and the site's content. */
@@ -90,6 +99,15 @@ export interface ArchiveLayoutProps extends Omit<ArchiveProps, 'posts'> {
     data: BlockData;
 }
 
+/** A short page that tells a visitor what happened, such as after posting a comment. */
+export interface MessageProps {
+    head: Head;
+    site: Site;
+    title: string;
+    /** The message, as HTML. */
+    html: string;
+}
+
 export interface NotFoundProps {
     head: Head;
     site: Site;
@@ -108,6 +126,8 @@ export interface CurrentEntry {
     template?: string | null;
     /** Its approved comments, which the page's own entry has and a Query Loop's posts don't. */
     comments?: Comment[];
+    /** Where its comment form posts, which the page's own entry has when it takes comments. */
+    respond?: Respond | null;
 }
 
 /** A published post or page as lists and Query Loops show it. */
@@ -187,7 +207,8 @@ export type PageRequest =
     | { path: string; page: 'entry'; props: EntryProps }
     | { path: string; page: 'archive'; props: ArchiveProps }
     | { path: string; page: 'search'; props: SearchProps }
-    | { path: string; page: 'not_found'; props: NotFoundProps };
+    | { path: string; page: 'not_found'; props: NotFoundProps }
+    | { path: string; page: 'message'; props: MessageProps };
 
 export interface PageResult {
     path: string;

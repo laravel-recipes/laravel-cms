@@ -1,0 +1,21 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    {% if held %}
+        <h1>A new comment is waiting for your approval</h1>
+    {% else %}
+        <h1>New comment on your post</h1>
+    {% endif %}
+    <p>On <a href="{{ entry_url }}">{{ entry_title }}</a>, {{ author or "Anonymous" }}{% if email %} ({{ email }}){% endif %} wrote:</p>
+
+    {% call mail.panel() %}
+        <div style="white-space: pre-line">{{ content }}</div>
+    {% endcall %}
+
+    {% if held %}
+        {{ mail.button("Moderate comments", moderate_url) }}
+    {% else %}
+        {{ mail.button("View the comment", entry_url) }}
+    {% endif %}
+{% endblock %}

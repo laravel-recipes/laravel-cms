@@ -428,6 +428,8 @@ fn wp_post(post: &Value, kind: &str, status: &str, parent: i64) -> WpPost {
         post_date: text(&post["date"]),
         permalink_template: post["permalink_template"].as_str().map(str::to_owned),
         post_modified_gmt: gmt(&post["modified_gmt"]),
+        // Types without comments, such as revisions, have none.
+        comment_status: text(&post["comment_status"]),
     }
 }
 

@@ -28,7 +28,15 @@ add_action( 'rest_api_init', function () {
 			$terms = $wpdb->get_results( "SELECT term_id, taxonomy, term_taxonomy_id FROM {$wpdb->term_taxonomy}", ARRAY_A );
 
 			$options = array();
-			foreach ( array( 'permalink_structure', 'category_base', 'tag_base', 'blog_public', 'gmt_offset', 'WPLANG' ) as $name ) {
+			$names = array(
+				'permalink_structure', 'category_base', 'tag_base', 'blog_public', 'gmt_offset', 'WPLANG',
+				// How comments are threaded, held for moderation and closed.
+				'thread_comments', 'thread_comments_depth', 'comment_order', 'comment_moderation',
+				'comment_previously_approved', 'comment_max_links', 'comment_registration', 'require_name_email',
+				'close_comments_for_old_posts', 'close_comments_days_old', 'moderation_keys', 'disallowed_keys',
+				'comments_notify', 'moderation_notify',
+			);
+			foreach ( $names as $name ) {
 				$value = get_option( $name );
 				if ( false !== $value ) {
 					$options[ $name ] = (string) $value;
