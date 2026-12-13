@@ -1,7 +1,13 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use laravel::db::{self, values};
 use laravel::http::client::{self, Request};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
+
+/// Whether WordPress has taken a second comment, as it can while the CMS is
+/// imported every minute before cutover.
+static SECOND_COMMENT: AtomicBool = AtomicBool::new(false);
 
 fn over_rest() -> Application {
     app::testing::configure()
@@ -53,6 +59,7 @@ fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake
             }),
             "/wp/v2/posts" => json!([{
                 "id": 10, "slug": "hello", "status": "publish", "parent": 0, "author": 1, "menu_order": 0,
+                "comment_status": "open",
                 "title": { "raw": "Hello" }, "content": { "raw": "<p>Hi.</p>" }, "excerpt": { "raw": "" },
                 "date_gmt": "2026-12-01T09:00:00", "modified_gmt": "2026-12-01T09:00:00",
                 "categories": [2], "meta": {}, "featured_media": 0, "template": "",
@@ -77,6 +84,21 @@ fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake
                 "options": { "permalink_structure": "/%postname%/" },
                 "hidden_types": { "wpcf7_contact_form": 2 },
             }),
+            // WordPress lists comments by status; these are approved.
+            "/wp/v2/comments" if url.contains("status=all") => {
+                let comment = |id: i64, name: &str| {
+                    json!({
+                        "id": id, "post": 10, "parent": 0, "author": 0, "author_name": name,
+                        "author_email": format!("{}@example.test", name.to_lowercase()), "author_url": "",
+                        "content": { "raw": format!("By {name} in WordPress.") }, "status": "approved",
+                        "type": "comment", "date_gmt": "2026-12-03T09:00:00",
+                    })
+                };
+                match SECOND_COMMENT.load(Ordering::SeqCst) {
+                    true => json!([comment(1, "Ana"), comment(2, "Ben")]),
+                    false => json!([comment(1, "Ana")]),
+                }
+            }
             "/laravel-cms/v1/meta" => json!({
                 "meta": [[10, "_yoast_wpseo_title", "Hello from Yoast"]], "next": null,
             }),
@@ -198,5 +220,38 @@ async fn sites_with_plain_permalinks_are_read_through_rest_route(app: Applicatio
         .select_one_as()
         .await?;
     assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct StoredComment {
+    id: i64,
+    author_name: String,
+}
+
+#[laravel::test(app = over_rest)]
+async fn comments_posted_before_cutover_survive_later_imports(app: Application) -> laravel::Result<()> {
+    let _wordpress = wordpress(true);
+    app.command("wp:import").await.assert_successful();
+
+    // A visitor comments on the CMS while editors still work in WordPress.
+    app.post("/-/comments")
+        .form([
+            ("comment_post_ID", "10"),
+            ("author", "Cy"),
+            ("email", "cy@example.test"),
+            ("comment", "By Cy in the CMS."),
+        ])
+        .await
+        .assert_ok();
+    // Then WordPress takes its next comment, whose ID is 2, and the next import runs.
+    SECOND_COMMENT.store(true, Ordering::SeqCst);
+    app.command("wp:import").await.assert_successful();
+
+    let comments: Vec<StoredComment> = db::query!("SELECT id, author_name FROM comments ORDER BY id")
+        .select_as()
+        .await?;
+    let comments: Vec<(i64, &str)> = comments.iter().map(|c| (c.id, c.author_name.as_str())).collect();
+    assert_eq!(comments, [(1, "Ana"), (2, "Ben"), (1_000_000_000, "Cy")]);
     Ok(())
 }

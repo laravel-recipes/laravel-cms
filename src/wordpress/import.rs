@@ -623,6 +623,14 @@ async fn import_comments(comments: &[Comment], entry_ids: &BTreeSet<i64>, report
         })
         .collect();
     report.imported.insert("comments", rows.len());
+    // Comments posted on the CMS take IDs from here, so a WordPress comment this
+    // high would overwrite one.
+    let first = crate::http::handlers::comments::FIRST_ID;
+    if comments.iter().any(|c| c.id >= first) {
+        report.notes.push(format!(
+            "WordPress has comment IDs from {first} up, where comments posted on the CMS start; they may overwrite each other"
+        ));
+    }
     for chunk in chunked(rows) {
         db::table("comments")
             .upsert(

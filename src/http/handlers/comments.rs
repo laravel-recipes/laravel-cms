@@ -21,6 +21,11 @@ use crate::models::User;
 
 const STATUSES: &[&str] = &["approved", "pending", "spam", "trash"];
 
+/// Where the IDs of comments posted here start. Imports keep WordPress's IDs and
+/// run while WordPress still takes comments, so comments posted here need IDs
+/// WordPress won't reach, or the next import would overwrite them.
+pub const FIRST_ID: i64 = 1_000_000_000;
+
 /// WordPress's comment form, which posts here from the cached public pages. It
 /// runs without a session, so a forged post can't act as anyone, and the form
 /// needs no CSRF token, as WordPress's anonymous form needs none.
@@ -124,16 +129,12 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     let user_agent = request.header("user-agent").unwrap_or_default();
     let status = judge(&site, [&author, &email, &link, &content, &ip, user_agent]).await?;
-    let comment_id: i64 = db::table("comments")
-        .insert_get_id(
-            values! {
-                entry_id: entry.id, parent_id: parent, user_id: None::<i64>,
-                author_name: author.as_str(), author_email: email.as_str(), author_url: link.as_str(),
-                content: content.as_str(), status: status, "type": "comment", created_at: laravel::now(),
-            },
-            "id",
-        )
-        .await?;
+    let row = values! {
+        entry_id: entry.id, parent_id: parent, user_id: None::<i64>,
+        author_name: author.as_str(), author_email: email.as_str(), author_url: link.as_str(),
+        content: content.as_str(), status: status, "type": "comment", created_at: laravel::now(),
+    };
+    let comment_id = insert(row).await?;
     notify(&site, &entry, &url, status, &author, &email, &content).await;
 
     if status != "approved" {
@@ -146,6 +147,25 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         .status(303)
         .into_response()
         .with_header("cache-control", "private, no-store"))
+}
+
+/// Stores a new comment under the next ID from `FIRST_ID` and returns it. A comment
+/// posted at the same moment can take that ID first, so the insert is tried again.
+async fn insert(row: db::Values) -> laravel::Result<i64> {
+    let first = FIRST_ID;
+    let mut attempt = 0;
+    loop {
+        let last: Option<i64> = db::query!("SELECT MAX(id) FROM comments WHERE id >= {first}")
+            .scalar::<Option<i64>>()
+            .await?
+            .flatten();
+        let id = last.map_or(first, |last| last + 1);
+        match db::table("comments").insert(row.clone().set("id", id)).await {
+            Ok(_) => return Ok(id),
+            Err(_) if attempt < 3 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// What WordPress decides for a new comment: `trash` when it uses a disallowed word,
