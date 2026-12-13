@@ -347,8 +347,17 @@ fn paths(entries: &[&WpPost], permalinks: &Permalinks<'_>, report: &mut Report) 
         .collect();
     let mut paths = HashMap::new();
     let mut without_path = 0;
-    for post in entries.iter().filter(|p| public(p) && !p.post_name.is_empty()) {
+    // Under plain permalinks WordPress answers posts and pages by ID, slug or not.
+    let plain = !permalinks.has_structure();
+    for post in entries.iter().filter(|p| public(p)) {
         match post.post_type.as_str() {
+            "post" if plain => {
+                paths.insert(post.id, format!("?p={}", post.id));
+            }
+            "page" if plain => {
+                paths.insert(post.id, format!("?page_id={}", post.id));
+            }
+            _ if post.post_name.is_empty() => {}
             "page" => {
                 let mut slugs = vec![post.post_name.as_str()];
                 let mut parent = post.post_parent;
@@ -370,7 +379,7 @@ fn paths(entries: &[&WpPost], permalinks: &Permalinks<'_>, report: &mut Report) 
     }
     if without_path > 0 {
         report.notes.push(format!(
-            "{without_path} posts have no path: the site uses plain permalinks (`?p=123`), or a permalink tag the importer doesn't know"
+            "{without_path} posts have no path: their permalinks use a tag the importer doesn't know"
         ));
     }
     paths

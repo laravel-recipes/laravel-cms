@@ -14,12 +14,60 @@ const PAGE_CACHE: &str = "public, max-age=0, s-maxage=86400";
 /// Redirection's rules can change without a purge, so redirects are kept briefly.
 const REDIRECT_CACHE: &str = "public, max-age=0, s-maxage=300";
 
-/// The front page: WordPress's static front page, or the latest posts.
-pub async fn home() -> laravel::Result<Response> {
+/// The front page: WordPress's static front page, or the latest posts. It also
+/// answers WordPress's `?p=123` and `?page_id=45` URLs.
+pub async fn home(request: Request) -> laravel::Result<Response> {
+    if let Some(response) = by_id(request.uri().query().unwrap_or_default()).await? {
+        return Ok(response);
+    }
     if let Some(page) = Page::stored("/").await? {
         return Ok(respond(page));
     }
     Ok(respond(pages::home(&Site::load().await?).await?))
+}
+
+/// An entry asked for by ID, as every WordPress site answers it. Under plain
+/// permalinks that's the entry's own URL, so it's served, whatever else the query
+/// carries, such as `utm_source`. Otherwise, as when `?p=` names a page, it
+/// redirects to the entry's URL and keeps the rest of the query, as WordPress does.
+async fn by_id(query: &str) -> laravel::Result<Option<Response>> {
+    let mut asked = None;
+    let mut rest = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        match pair.split_once('=') {
+            Some((key @ ("p" | "page_id"), value)) if asked.is_none() && value.parse::<i64>().is_ok() => {
+                asked = Some((key, value.parse::<i64>().unwrap_or_default()));
+            }
+            _ => rest.push(pair),
+        }
+    }
+    let Some((key, id)) = asked else {
+        return Ok(None);
+    };
+
+    let site = Site::load().await?;
+    let entry = Entry::published(id).await?.filter(|entry| entry.path.is_some());
+    let Some(entry) = entry else {
+        return Ok(Some(respond(pages::not_found(&site).await?)));
+    };
+    let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
+    if url == format!("/?{key}={id}") {
+        let page = match Page::stored(&url).await? {
+            Some(page) => page,
+            None => pages::entry(&site, entry).await?,
+        };
+        return Ok(Some(respond(page)));
+    }
+    let target = match rest.is_empty() {
+        true => url,
+        false => format!("{url}{}{}", if url.contains('?') { '&' } else { '?' }, rest.join("&")),
+    };
+    Ok(Some(
+        Redirect::to(target)
+            .permanent()
+            .into_response()
+            .with_header("cache-control", REDIRECT_CACHE),
+    ))
 }
 
 /// Any other URL: a redirect, an entry at that path, or a 404, in WordPress's order.

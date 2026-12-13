@@ -53,7 +53,9 @@ Each run upserts by WordPress ID, prints a summary, stores the full report in th
 | Redirection plugin's URL rules | `redirects` |
 | any other post meta | `entries.fields` (JSON), listed in the report |
 
-A page's `path` is its parents' slugs and its own. A post's is its permalink, built as WordPress's `get_permalink` builds it from the permalink structure: every core tag (`%year%`, `%monthnum%`, `%day%`, `%hour%`, `%minute%`, `%second%`, `%postname%`, `%post_id%`, `%category%`, `%author%`) works, with dates in the site's time zone and the category with the lowest ID. Over REST, each post's own permalink template is used, which includes what plugins change, such as a primary category. Posts get no path under plain permalinks (`?p=123`) or a tag a plugin adds, and the report says how many.
+A page's `path` is its parents' slugs and its own. A post's is its permalink, built as WordPress's `get_permalink` builds it from the permalink structure: every core tag (`%year%`, `%monthnum%`, `%day%`, `%hour%`, `%minute%`, `%second%`, `%postname%`, `%post_id%`, `%category%`, `%author%`) works, with dates in the site's time zone and the category with the lowest ID. Over REST, each post's own permalink template is used, which includes what plugins change, such as a primary category. Under plain permalinks, posts' paths are `?p=123` and pages' are `?page_id=45`, as WordPress's are. Posts get no path under a tag a plugin adds, and the report says how many.
+
+Every site answers `?p=` and `?page_id=`, as WordPress does. Under plain permalinks they're the entries' own URLs, served whatever else the query carries. Otherwise, or when `?p=` names a page, they redirect to the entry's URL and keep the rest of the query. The static front page's ID redirects to `/`, where WordPress serves it at both, so the edge keeps one copy.
 
 ## The report
 

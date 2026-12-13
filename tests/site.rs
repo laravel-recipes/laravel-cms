@@ -117,6 +117,62 @@ async fn non_ascii_urls_answer_however_their_escapes_are_cased(app: Application)
 }
 
 #[laravel::test]
+async fn id_urls_redirect_to_pretty_permalinks(app: Application) -> laravel::Result<()> {
+    seed().await?;
+
+    app.get("/?page_id=5")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/about/");
+    // `?p=` names any entry, pages included, and the rest of the query is kept.
+    app.get("/?p=5&utm_source=news")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/about/?utm_source=news");
+    app.get("/?p=3").await.assert_status(404);
+    app.get("/?p=abc").await.assert_ok().assert_see("Welcome.");
+    Ok(())
+}
+
+#[laravel::test]
+async fn plain_permalink_sites_answer_by_id(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    db::table("settings")
+        .filter(db::col("key").eq("permalink_structure"))
+        .delete()
+        .await?;
+    for (id, kind, path, content) in [
+        (20, "post", "?p=20", "<p>Plain post.</p>"),
+        (21, "page", "?page_id=21", "<p>Plain page.</p>"),
+    ] {
+        db::table("entries")
+            .insert(values! {
+                id: id, "type": kind, status: "publish", slug: "plain", path: path,
+                title: "Plain", content: content, excerpt: "", fields: json!({}),
+            })
+            .await?;
+    }
+
+    app.get("/?p=20").await.assert_ok().assert_see("Plain post.");
+    app.get("/?p=20&utm_source=news")
+        .await
+        .assert_ok()
+        .assert_see("Plain post.")
+        .assert_header("cache-control", "public, max-age=0, s-maxage=86400");
+    app.get("/?page_id=21").await.assert_ok().assert_see("Plain page.");
+    // Asking for a post as a page, or a page as a post, redirects as WordPress does.
+    app.get("/?page_id=20")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/?p=20");
+    app.get("/?p=21&utm_source=news")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/?page_id=21&utm_source=news");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 

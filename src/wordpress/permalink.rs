@@ -57,7 +57,7 @@ impl<'a> Permalinks<'a> {
         }
     }
 
-    /// Whether the structure gives posts paths: plain permalinks (`?p=123`) don't.
+    /// Whether the site has pretty permalinks. Plain ones answer by ID, such as `?p=123`.
     pub fn has_structure(&self) -> bool {
         !self.structure.is_empty() && !self.structure.contains('?')
     }
