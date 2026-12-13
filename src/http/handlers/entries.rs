@@ -28,6 +28,18 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
     if let Some(redirect) = redirect(requested).await? {
         return Ok(redirect);
     }
+    // WordPress stores non-ASCII slugs with lowercase escapes, and browsers send
+    // uppercase ones. Sending those to one URL keeps one copy at the edge, which
+    // a publish purges.
+    let lowercase = Regex::new("%[0-9A-Fa-f]{2}")
+        .unwrap()
+        .replace_all(requested, |escape: &regex::Captures| escape[0].to_lowercase());
+    if lowercase != requested {
+        return Ok(Redirect::to(lowercase.into_owned())
+            .permanent()
+            .into_response()
+            .with_header("cache-control", REDIRECT_CACHE));
+    }
     if let Some(page) = Page::stored(requested).await? {
         return Ok(respond(page));
     }

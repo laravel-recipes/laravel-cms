@@ -20,7 +20,7 @@ cargo run -- migrate
 cargo run -- wp:import
 ```
 
-Security plugins such as Wordfence turn Application Passwords off by default; the import stops and says so until an administrator turns them back on.
+The API answers on `/wp-json/` on sites with pretty permalinks; on sites with plain permalinks (`?p=123`), the import finds it on `?rest_route=` instead. Security plugins such as Wordfence turn Application Passwords off by default; the import stops and says so until an administrator turns them back on.
 
 The REST API hides some things the CMS needs. Install the companion plugin in [`wordpress-plugin/laravel-cms-export`](wordpress-plugin/laravel-cms-export) to get them: users' password hashes, so people keep their passwords; every post's meta, including SEO plugins' titles and descriptions; term IDs as WordPress links them; and a few settings. It only reads, and only answers administrators. Without it the import still runs, keeps any hashes the CMS already has, imports only the meta and ACF fields the REST API shows, and says what it left out in the report. Post types the REST API doesn't show, such as Contact Form 7's forms, aren't imported either way; with the plugin, the report lists them.
 
@@ -73,6 +73,7 @@ Anyone with the link can read the entry until it expires (7 days by default), wi
 
 - `/` is WordPress's static front page, or the latest posts. A front page's own path, such as `/home/`, redirects to `/`.
 - Every other path is an entry's `path`, with WordPress's trailing slash. A URL without the slash redirects to the one with it.
+- Non-ASCII slugs are stored percent-encoded with lowercase escapes, as WordPress stores them. A URL with uppercase escapes, as browsers send, redirects to the lowercase one, so the edge keeps one copy, which a publish purges. WordPress serves both instead.
 - Redirection plugin rules run first, matched as that plugin matches them: plain sources ignore case and a trailing slash, and regex sources match anywhere in the path.
 - Drafts and unknown paths are 404s.
 - Yoast's title, description, canonical URL and noindex flag go in the page's head. The main menu is the one in the theme's `primary` location.

@@ -15,12 +15,26 @@ use super::snapshot::{self, Comment, Media, Menu, MenuItem, Redirect, Snapshot, 
 const EXPORT_NAMESPACE: &str = "laravel-cms/v1";
 
 pub async fn read(url: &str, username: &str, password: &str) -> laravel::Result<Snapshot> {
-    let site = Site {
-        api: client::base_url(format!("{}/wp-json", url.trim_end_matches('/')))
+    let mut site = Site {
+        api: client::base_url(url.trim_end_matches('/'))
             .basic_auth(username, password)
             .accept_json(),
+        rest_route: false,
     };
-    let index = site.json("/").await?;
+    // `/wp-json/` only routes when the site has pretty permalinks. Under plain
+    // permalinks WordPress answers it with the front page, and serves the API on
+    // `?rest_route=` instead.
+    let index = match site.json("/").await {
+        Ok(index) if index.get("namespaces").is_some() => index,
+        _ => {
+            site.rest_route = true;
+            site.json("/").await.map_err(|_| {
+                laravel::Error::msg(format!(
+                    "{url} doesn't answer on WordPress's REST API, at /wp-json/ or ?rest_route=/"
+                ))
+            })?
+        }
+    };
     let namespaces: Vec<&str> = index["namespaces"]
         .as_array()
         .map(|list| list.iter().filter_map(Value::as_str).collect())
@@ -199,11 +213,24 @@ struct Export {
 
 struct Site {
     api: PendingRequest,
+    /// Whether the API answers on `?rest_route=` rather than `/wp-json/`.
+    rest_route: bool,
 }
 
 impl Site {
+    /// Where an API path, such as `/wp/v2/posts?context=edit`, answers on this site.
+    fn route(&self, path: &str) -> String {
+        if !self.rest_route {
+            return format!("/wp-json{path}");
+        }
+        match path.split_once('?') {
+            Some((route, query)) => format!("/?rest_route={route}&{query}"),
+            None => format!("/?rest_route={path}"),
+        }
+    }
+
     async fn json(&self, path: &str) -> laravel::Result<Value> {
-        let response = self.api.get(path).await?;
+        let response = self.api.get(self.route(path)).await?;
         if !response.successful() {
             return Err(laravel::Error::msg(format!(
                 "WordPress answered {} for {path}",
@@ -219,7 +246,7 @@ impl Site {
         let mut items = Vec::new();
         for page in 1.. {
             let path = format!("{path}{separator}per_page=100&page={page}");
-            let response = self.api.get(&path).await?;
+            let response = self.api.get(self.route(&path)).await?;
             if !response.successful() {
                 return Err(laravel::Error::msg(format!(
                     "WordPress answered {} for {path}",
@@ -240,7 +267,7 @@ impl Site {
 
     /// A list that some sites don't offer, such as a type without revisions.
     async fn optional(&self, path: &str) -> laravel::Result<Vec<Value>> {
-        let response = self.api.get(path).await?;
+        let response = self.api.get(self.route(path)).await?;
         if response.status() == 401 || response.status() == 403 || response.status() == 404 {
             return Ok(Vec::new());
         }

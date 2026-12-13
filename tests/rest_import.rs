@@ -17,10 +17,24 @@ fn over_rest() -> Application {
 /// Laravel CMS Export plugin. Its category has term ID 2 but term taxonomy ID 7,
 /// as on any site where WordPress's two IDs have drifted apart.
 fn wordpress(with_export: bool) -> client::HttpFake {
-    client::fake().with("wp.test/*", move |request: &Request| {
+    wordpress_with(with_export, false)
+}
+
+/// The same WordPress. With plain permalinks, `/wp-json/` shows the front page
+/// and the API answers only on `?rest_route=`.
+fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake {
+    client::fake().with("wp.test/*", move |request: &Request| -> client::FakeHandler {
         let url = request.url();
-        let path = url.split("/wp-json").nth(1).unwrap_or_default();
-        let path = path.split('?').next().unwrap_or_default();
+        let path = if plain_permalinks {
+            if url.contains("/wp-json") {
+                return "<!DOCTYPE html><html><body>Acme</body></html>".into();
+            }
+            let route = url.split("rest_route=").nth(1).unwrap_or_default();
+            route.split('&').next().unwrap_or_default()
+        } else {
+            let path = url.split("/wp-json").nth(1).unwrap_or_default();
+            path.split('?').next().unwrap_or_default()
+        };
         let mut namespaces = vec!["wp/v2"];
         if with_export {
             namespaces.push("laravel-cms/v1");
@@ -68,7 +82,7 @@ fn wordpress(with_export: bool) -> client::HttpFake {
             }),
             _ => json!([]),
         };
-        body
+        body.into()
     })
 }
 
@@ -171,5 +185,18 @@ async fn without_the_plugin_users_keep_the_hash_they_already_have(app: Applicati
     let user = user().await?;
     assert_eq!(user.legacy_password.as_deref(), Some("$wp$2y$10$fromanearlierimport"));
     assert_eq!(user.role, "editor");
+    Ok(())
+}
+
+#[laravel::test(app = over_rest)]
+async fn sites_with_plain_permalinks_are_read_through_rest_route(app: Application) -> laravel::Result<()> {
+    let _wordpress = wordpress_with(true, true);
+    app.command("wp:import").await.assert_successful();
+
+    assert_eq!(user().await?.legacy_password.as_deref(), Some("$wp$2y$10$exportedhash"));
+    let seo: Option<Seo> = db::query!("SELECT seo_title FROM entries WHERE id = 10")
+        .select_one_as()
+        .await?;
+    assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
     Ok(())
 }

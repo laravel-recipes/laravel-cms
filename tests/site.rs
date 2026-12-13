@@ -95,6 +95,28 @@ async fn pages_answer_on_their_wordpress_urls(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
+async fn non_ascii_urls_answer_however_their_escapes_are_cased(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    // WordPress stores a non-ASCII slug percent-encoded, with lowercase escapes.
+    db::table("entries")
+        .insert(values! {
+            id: 12, "type": "page", status: "publish", slug: "%e6%97%a5%e6%9c%ac", path: "%e6%97%a5%e6%9c%ac",
+            title: "Japanese", content: "<p>Japanese.</p>", excerpt: "", fields: json!({}),
+        })
+        .await?;
+
+    app.get("/%e6%97%a5%e6%9c%ac/")
+        .await
+        .assert_ok()
+        .assert_see("Japanese.");
+    app.get("/%E6%97%A5%E6%9C%AC/")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/%e6%97%a5%e6%9c%ac/");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 
