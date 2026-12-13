@@ -12,7 +12,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { type PaletteColor, paletteCss } from '../../site/palette';
 import { type BlockColors, type Wp, blockColors, load, toContent } from './blocks';
-import { Image, Locked, colorMark, colorsOf, currentBlock, extensions, insertable, slashQuery } from './extensions';
+import {
+    Image,
+    Locked,
+    colorMark,
+    colorable,
+    colorsOf,
+    currentBlock,
+    extensions,
+    insertable,
+    slashQuery,
+} from './extensions';
 
 /**
  * The MIT block editor: edits paragraphs, headings, lists, quotes, separators,
@@ -198,11 +208,8 @@ function BlockToolbar({ editor, palette }: { editor: TiptapEditor; palette: Pale
                 up: editor.can().moveBlock(-1),
                 down: editor.can().moveBlock(1),
                 remove: editor.can().deleteBlock(),
-                // Paragraphs and headings take a text and background color, as in WordPress.
-                colors:
-                    node && ['paragraph', 'heading'].includes(node.type.name)
-                        ? blockColors(node.attrs.wp as Wp | null)
-                        : null,
+                // Paragraphs, headings, lists and quotes take a text and background color, as in WordPress.
+                colors: node && colorable(node.type.name) ? blockColors(node.attrs.wp as Wp | null) : null,
             };
         },
     });
@@ -329,8 +336,8 @@ function BlockToolbar({ editor, palette }: { editor: TiptapEditor; palette: Pale
         ['Paragraph', state.paragraph, () => chain().setParagraph().run()],
         ['H2', state.h2, () => chain().toggleHeading({ level: 2 }).run()],
         ['H3', state.h3, () => chain().toggleHeading({ level: 3 }).run()],
-        ['List', state.bullets, () => chain().toggleBulletList().run()],
-        ['Numbered', state.numbers, () => chain().toggleOrderedList().run()],
+        ['List', state.bullets, () => chain().setListType('bulletList').run()],
+        ['Numbered', state.numbers, () => chain().setListType('orderedList').run()],
         ['Quote', state.quote, () => chain().toggleBlockquote().run()],
         ['Code', state.code, () => chain().toggleCodeBlock().run()],
     ];
@@ -425,7 +432,7 @@ function gapAt(editor: TiptapEditor, area: HTMLElement, y: number) {
 }
 
 /**
- * WordPress's block color panel: the current paragraph's or heading's text and
+ * WordPress's block color panel: the current paragraph's, heading's, list's or quote's text and
  * background, from the site's palette or a custom value.
  */
 function BlockColorPicker({

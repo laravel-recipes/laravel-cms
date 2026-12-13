@@ -10,6 +10,9 @@ import { type EditorState, NodeSelection, Selection, TextSelection } from '@tipt
 import StarterKit from '@tiptap/starter-kit';
 import { type BlockColors, type Wp as WpBlock, withBlockColors } from './blocks';
 
+/** The blocks whose wrapper takes WordPress's text and background color, by WordPress name. */
+const COLORED = ['core/paragraph', 'core/heading', 'core/list', 'core/quote'];
+
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
 const Wp = Extension.create({
     name: 'wp',
@@ -36,7 +39,7 @@ const Wp = Extension.create({
                         // Paragraphs and headings show their wrapper's classes and style, such as their colors.
                         renderHTML: ({ wp }) => {
                             const block = wp as WpBlock | null;
-                            if (!block?.open || !['core/paragraph', 'core/heading'].includes(block.name)) return {};
+                            if (!block?.open || !COLORED.includes(block.name)) return {};
                             const value = (name: string) =>
                                 new RegExp(`\\s${name}="([^"]*)"`).exec(block.open ?? '')?.[1] ?? null;
                             return { class: value('class'), style: value('style') };
@@ -179,11 +182,32 @@ declare module '@tiptap/core' {
             moveBlockTo: (from: number, to: number) => ReturnType;
             /** Removes the current block. */
             deleteBlock: () => ReturnType;
-            /** Sets the current top-level paragraph's or heading's text and background color. */
+            /**
+             * Makes the list holding the cursor bulleted or numbered, keeping what was read about
+             * it (Tiptap's own toggle drops it), or turns the block into a list.
+             */
+            setListType: (type: 'bulletList' | 'orderedList') => ReturnType;
+            /** Sets the current top-level paragraph's, heading's, list's or quote's text and background color. */
             setBlockColors: (colors: BlockColors) => ReturnType;
         };
     }
 }
+
+/** The wrapper WordPress writes for each new block that takes colors. */
+const NEW_WRAPPERS: Record<string, (node: PmNode) => WpBlock> = {
+    paragraph: () => ({ name: 'core/paragraph', attrs: {}, open: '<p>' }),
+    heading: (node) => ({
+        name: 'core/heading',
+        attrs: {},
+        open: `<h${node.attrs.level as number} class="wp-block-heading">`,
+    }),
+    bulletList: () => ({ name: 'core/list', attrs: {}, open: '<ul class="wp-block-list">' }),
+    orderedList: () => ({ name: 'core/list', attrs: {}, open: '<ol class="wp-block-list">' }),
+    blockquote: () => ({ name: 'core/quote', attrs: {}, open: '<blockquote class="wp-block-quote">' }),
+};
+
+/** Whether the editor can color a top-level block of this type. */
+export const colorable = (type: string) => type in NEW_WRAPPERS;
 
 /** The top-level block holding the selection: a selected block, or the one the cursor is in. */
 export function currentBlock({ selection, doc }: EditorState): { index: number; pos: number } | null {
@@ -267,20 +291,29 @@ const Inserter = Extension.create({
                     }
                     return true;
                 },
+            setListType:
+                (type) =>
+                ({ state, tr, dispatch, commands }) => {
+                    const { $from } = state.selection;
+                    for (let depth = $from.depth; depth > 0; depth--) {
+                        const node = $from.node(depth);
+                        if (node.type.name !== 'bulletList' && node.type.name !== 'orderedList') continue;
+                        if (node.type.name === type) return commands.toggleList(type, 'listItem');
+                        if (dispatch) tr.setNodeMarkup($from.before(depth), state.schema.nodes[type], node.attrs);
+                        return true;
+                    }
+                    return commands.toggleList(type, 'listItem');
+                },
             setBlockColors:
                 (colors) =>
                 ({ state, tr, dispatch }) => {
                     const at = currentBlock(state);
                     const node = at ? state.doc.child(at.index) : null;
-                    if (!at || !node || !['paragraph', 'heading'].includes(node.type.name)) return false;
+                    const fresh = node ? NEW_WRAPPERS[node.type.name] : undefined;
+                    if (!at || !node || !fresh) return false;
                     if (dispatch) {
-                        const level = node.attrs.level as number;
                         // A new block's wrapper, as WordPress writes it.
-                        const wp = (node.attrs.wp as WpBlock | null) ?? {
-                            name: node.type.name === 'paragraph' ? 'core/paragraph' : 'core/heading',
-                            attrs: {},
-                            open: node.type.name === 'paragraph' ? '<p>' : `<h${level} class="wp-block-heading">`,
-                        };
+                        const wp = (node.attrs.wp as WpBlock | null) ?? fresh(node);
                         tr.setNodeMarkup(at.pos, undefined, { ...node.attrs, wp: withBlockColors(wp, colors) });
                     }
                     return true;

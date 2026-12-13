@@ -129,16 +129,18 @@ export function save(node: Node): string {
         case 'bulletList':
         case 'orderedList': {
             const ordered = node.type.name === 'orderedList';
-            if (ordered) {
-                attrs.ordered = true;
-            } else {
-                delete attrs.ordered;
-            }
             const tag = ordered ? 'ol' : 'ul';
             const items: string[] = [];
             node.forEach((item) => items.push(save(item)));
             const html = `${opening(wp, tag, `<${tag} class="wp-block-list">`)}${around(wp, items)}</${tag}>`;
-            return comment('core/list', attrs, html);
+            // An `ordered` it didn't have goes first, where WordPress writes it, before supports such as colors.
+            const fresh = !('ordered' in attrs);
+            delete attrs.ordered;
+            return comment(
+                'core/list',
+                !ordered ? attrs : fresh ? { ordered: true, ...attrs } : { ...wp?.attrs, ordered: true },
+                html,
+            );
         }
         case 'listItem': {
             const text: string[] = [];
@@ -361,6 +363,10 @@ function opening(wp: Wp | null, tag: string, fallback: string): string {
     if (wp?.open && /^h[1-6]$/.test(tag) && /^<h[1-6][\s>]/.test(wp.open)) {
         return wp.open.replace(/^<h[1-6]/, `<${tag}`);
     }
+    // A list that became numbered or bulleted keeps its classes and style too.
+    if (wp?.open && /^[ou]l$/.test(tag) && /^<[ou]l[\s>]/.test(wp.open)) {
+        return wp.open.replace(/^<[ou]l/, `<${tag}`);
+    }
     return wp?.open && new RegExp(`^<${tag}[\\s>/]`).test(wp.open) ? wp.open : fallback;
 }
 
@@ -391,7 +397,7 @@ export function blockColors(wp: Wp | null): BlockColors {
 const AFTER_COLORS = ['gradient', 'className', 'style', 'fontSize', 'fontFamily', 'borderColor', 'layout'];
 
 /**
- * A paragraph's or heading's `wp` with its colors set as WordPress's color support
+ * A paragraph's, heading's, list's or quote's `wp` with its colors set as WordPress's color support
  * writes them: `backgroundColor` and `textColor` for palette colors, `style.color`
  * for custom ones, and on the wrapper the palette classes, `has-text-color`,
  * `has-background` and the custom colors' style. What it doesn't set stays where

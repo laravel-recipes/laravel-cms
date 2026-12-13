@@ -358,3 +358,32 @@ test("block colors are written as WordPress's color support writes them, and cle
             '<h3 class="wp-block-heading has-text-align-center has-base-color has-text-color">Text</h3>\n<!-- /wp:heading -->',
     );
 });
+
+test('lists and quotes take block colors on their wrapper, and a list keeps them as it changes type', () => {
+    const none = { textSlug: null, text: null, backgroundSlug: null, background: null };
+    const item = '<!-- wp:list-item -->\n<li>One</li>\n<!-- /wp:list-item -->';
+    const list = `<!-- wp:list -->\n<ul class="wp-block-list">${item}</ul>\n<!-- /wp:list -->`;
+    const editor = new Editor({ extensions });
+    load(editor, list);
+    editor.commands.setTextSelection(3);
+    editor.commands.setBlockColors({ ...none, textSlug: 'accent', background: '#fcb900' });
+    editor.commands.setListType('orderedList');
+    expect(toContent(editor.state.doc)).toBe(
+        '<!-- wp:list {"ordered":true,"textColor":"accent","style":{"color":{"background":"#fcb900"}}} -->\n' +
+            `<ol class="wp-block-list has-accent-color has-text-color has-background" style="background-color:#fcb900">${item}</ol>\n<!-- /wp:list -->`,
+    );
+    editor.commands.setListType('bulletList');
+    editor.commands.setBlockColors(none);
+    expect(toContent(editor.state.doc)).toBe(list);
+
+    const paragraph = '<!-- wp:paragraph -->\n<p>Said</p>\n<!-- /wp:paragraph -->';
+    const quote = `<!-- wp:quote -->\n<blockquote class="wp-block-quote">${paragraph}</blockquote>\n<!-- /wp:quote -->`;
+    load(editor, quote);
+    editor.commands.setTextSelection(3);
+    editor.commands.setBlockColors({ ...none, backgroundSlug: 'base' });
+    expect(toContent(editor.state.doc)).toBe(
+        '<!-- wp:quote {"backgroundColor":"base"} -->\n' +
+            `<blockquote class="wp-block-quote has-base-background-color has-background">${paragraph}</blockquote>\n<!-- /wp:quote -->`,
+    );
+    editor.destroy();
+});
