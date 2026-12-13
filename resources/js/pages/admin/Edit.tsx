@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 import Editor from '../../admin/editor/Editor';
 import AdminLayout from '../../layouts/AdminLayout';
 
@@ -12,7 +12,18 @@ interface Props {
         status: string;
         url: string | null;
         updated: string | null;
+        /** Its category IDs and tag names. Pages have none. */
+        categories: number[];
+        tags: string[];
+        seo_title: string | null;
+        seo_description: string | null;
+        seo_canonical: string | null;
+        seo_noindex: boolean;
     };
+    /** Every category, to choose from. */
+    categories: { id: number; name: string; parent_id: number | null }[];
+    /** The site's Yoast templates, used when the entry has none of its own. */
+    seo_defaults: { title: string | null; description: string | null };
     /** The statuses this user may give it. */
     statuses: { value: string; label: string }[];
     /** Why saving is turned off, such as while WordPress still owns the content. */
@@ -20,8 +31,18 @@ interface Props {
 }
 
 /** WordPress's edit screen: the title and editor in the middle, and Publish in the sidebar. */
-export default function Edit({ entry, statuses, locked }: Props) {
-    const form = useForm({ title: entry.title, content: entry.content, status: entry.status });
+export default function Edit({ entry, categories, seo_defaults, statuses, locked }: Props) {
+    const form = useForm({
+        title: entry.title,
+        content: entry.content,
+        status: entry.status,
+        categories: entry.categories,
+        tags: entry.tags,
+        seo_title: entry.seo_title ?? '',
+        seo_description: entry.seo_description ?? '',
+        seo_canonical: entry.seo_canonical ?? '',
+        seo_noindex: entry.seo_noindex,
+    });
     const noun = entry.kind === 'page' ? 'Page' : 'Post';
     const save = (event: FormEvent) => {
         event.preventDefault();
@@ -41,39 +62,212 @@ export default function Edit({ entry, statuses, locked }: Props) {
                     />
                     <Editor content={entry.content} onChange={(content) => form.setData('content', content)} />
                 </div>
-                <aside className="w-64 shrink-0 space-y-4 rounded-sm border border-[#19140035] bg-white p-4 text-sm">
-                    <h2 className="font-medium">Publish</h2>
-                    <label className="block">
-                        Status
-                        <select
-                            value={form.data.status}
-                            onChange={(event) => form.setData('status', event.target.value)}
-                            className="mt-1 block w-full rounded-sm border border-[#19140035] px-2 py-1.5"
+                <aside className="w-72 shrink-0 space-y-4">
+                    <Panel title="Publish">
+                        <label className="block">
+                            Status
+                            <select
+                                value={form.data.status}
+                                onChange={(event) => form.setData('status', event.target.value)}
+                                className="mt-1 block w-full rounded-sm border border-[#19140035] px-2 py-1.5"
+                            >
+                                {statuses.map((s) => (
+                                    <option key={s.value} value={s.value}>
+                                        {s.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        {form.errors.status && <p className="text-[#F53003]">{form.errors.status}</p>}
+                        {entry.updated && <p className="text-[#706f6c]">Last saved {entry.updated}</p>}
+                        {entry.url && entry.status === 'publish' && (
+                            <a href={entry.url} target="_blank" rel="noreferrer" className="block underline">
+                                View {noun.toLowerCase()}
+                            </a>
+                        )}
+                        {locked && <p className="rounded-sm bg-amber-50 p-2 text-amber-900">{locked}</p>}
+                        <button
+                            type="submit"
+                            disabled={form.processing || locked !== null || !form.isDirty}
+                            className="w-full rounded-sm bg-[#1b1b18] px-4 py-2 font-medium text-white hover:bg-black disabled:opacity-50"
                         >
-                            {statuses.map((s) => (
-                                <option key={s.value} value={s.value}>
-                                    {s.label}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    {form.errors.status && <p className="text-[#F53003]">{form.errors.status}</p>}
-                    {entry.updated && <p className="text-[#706f6c]">Last saved {entry.updated}</p>}
-                    {entry.url && entry.status === 'publish' && (
-                        <a href={entry.url} target="_blank" rel="noreferrer" className="block underline">
-                            View {noun.toLowerCase()}
-                        </a>
+                            {form.data.status === 'publish' ? 'Update' : 'Save'}
+                        </button>
+                    </Panel>
+                    {entry.kind === 'post' && (
+                        <>
+                            <Panel title="Categories">
+                                <Categories
+                                    categories={categories}
+                                    chosen={form.data.categories}
+                                    onChange={(chosen) => form.setData('categories', chosen)}
+                                />
+                            </Panel>
+                            <Panel title="Tags">
+                                <Tags tags={form.data.tags} onChange={(tags) => form.setData('tags', tags)} />
+                                {form.errors.tags && <p className="text-[#F53003]">{form.errors.tags}</p>}
+                            </Panel>
+                        </>
                     )}
-                    {locked && <p className="rounded-sm bg-amber-50 p-2 text-amber-900">{locked}</p>}
-                    <button
-                        type="submit"
-                        disabled={form.processing || locked !== null || !form.isDirty}
-                        className="w-full rounded-sm bg-[#1b1b18] px-4 py-2 font-medium text-white hover:bg-black disabled:opacity-50"
-                    >
-                        {form.data.status === 'publish' ? 'Update' : 'Save'}
-                    </button>
+                    <Panel title="SEO">
+                        <label className="block">
+                            Title
+                            <input
+                                value={form.data.seo_title}
+                                onChange={(event) => form.setData('seo_title', event.target.value)}
+                                placeholder={seo_defaults.title ?? '%%title%% %%sep%% %%sitename%%'}
+                                className={field}
+                            />
+                        </label>
+                        <label className="block">
+                            Meta description
+                            <textarea
+                                rows={3}
+                                value={form.data.seo_description}
+                                onChange={(event) => form.setData('seo_description', event.target.value)}
+                                placeholder={seo_defaults.description ?? ''}
+                                className={field}
+                            />
+                        </label>
+                        <p className="text-xs text-[#706f6c]">
+                            Leave these empty to use the site's defaults. Yoast's variables, such as %%title%% and
+                            %%sep%%, are filled in on the page.
+                        </p>
+                        <label className="block">
+                            Canonical URL
+                            <input
+                                type="url"
+                                value={form.data.seo_canonical}
+                                onChange={(event) => form.setData('seo_canonical', event.target.value)}
+                                placeholder="This page's own URL"
+                                className={field}
+                            />
+                        </label>
+                        {form.errors.seo_canonical && <p className="text-[#F53003]">{form.errors.seo_canonical}</p>}
+                        <label className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                checked={form.data.seo_noindex}
+                                onChange={(event) => form.setData('seo_noindex', event.target.checked)}
+                            />
+                            Hide from search engines
+                        </label>
+                    </Panel>
                 </aside>
             </form>
         </AdminLayout>
+    );
+}
+
+const field = 'mt-1 block w-full rounded-sm border border-[#19140035] px-2 py-1.5 font-normal';
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <section className="space-y-3 rounded-sm border border-[#19140035] bg-white p-4 text-sm">
+            <h2 className="font-medium">{title}</h2>
+            {children}
+        </section>
+    );
+}
+
+/** WordPress's category checklist, with subcategories under their parents. */
+function Categories({
+    categories,
+    chosen,
+    onChange,
+}: {
+    categories: Props['categories'];
+    chosen: number[];
+    onChange: (chosen: number[]) => void;
+}) {
+    const ids = new Set(categories.map((c) => c.id));
+    const parentOf = (c: Props['categories'][number]) =>
+        c.parent_id !== null && ids.has(c.parent_id) ? c.parent_id : null;
+    const tree = (parent: number | null, depth: number): { id: number; name: string; depth: number }[] =>
+        depth > 10
+            ? []
+            : categories
+                  .filter((c) => parentOf(c) === parent)
+                  .flatMap((c) => [{ id: c.id, name: c.name, depth }, ...tree(c.id, depth + 1)]);
+    if (categories.length === 0) {
+        return <p className="text-[#706f6c]">The site has no categories.</p>;
+    }
+    return (
+        <ul className="max-h-48 space-y-1 overflow-y-auto">
+            {tree(null, 0).map((c) => (
+                <li key={c.id} style={{ paddingLeft: `${c.depth * 1.25}rem` }}>
+                    <label className="flex items-center gap-2">
+                        <input
+                            type="checkbox"
+                            checked={chosen.includes(c.id)}
+                            onChange={(event) =>
+                                onChange(event.target.checked ? [...chosen, c.id] : chosen.filter((id) => id !== c.id))
+                            }
+                        />
+                        {c.name}
+                    </label>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+/** WordPress's tag box: type names separated by commas, and remove them one by one. */
+function Tags({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
+    const [draft, setDraft] = useState('');
+    const add = () => {
+        const names = draft
+            .split(',')
+            .map((name) => name.trim())
+            .filter((name) => name && !tags.some((tag) => tag.toLowerCase() === name.toLowerCase()));
+        if (names.length > 0) {
+            onChange([...tags, ...new Set(names)]);
+        }
+        setDraft('');
+    };
+    const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === 'Enter' || event.key === ',') {
+            event.preventDefault();
+            add();
+        }
+    };
+    return (
+        <>
+            <div className="flex gap-2">
+                <input
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    onKeyDown={keyDown}
+                    onBlur={add}
+                    aria-label="Add tags"
+                    placeholder="Separate tags with commas"
+                    className="block w-full min-w-0 rounded-sm border border-[#19140035] px-2 py-1.5"
+                />
+                <button
+                    type="button"
+                    onClick={add}
+                    className="rounded-sm border border-[#19140035] px-2 hover:border-[#1b1b18]"
+                >
+                    Add
+                </button>
+            </div>
+            {tags.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5">
+                    {tags.map((tag) => (
+                        <li key={tag} className="flex items-center gap-1 rounded-sm bg-[#1b1b1810] py-0.5 pr-1 pl-2">
+                            {tag}
+                            <button
+                                type="button"
+                                onClick={() => onChange(tags.filter((t) => t !== tag))}
+                                aria-label={`Remove ${tag}`}
+                                className="px-1 text-[#706f6c] hover:text-[#F53003]"
+                            >
+                                ×
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </>
     );
 }

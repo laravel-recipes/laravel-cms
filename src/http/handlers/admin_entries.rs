@@ -119,7 +119,24 @@ struct Editing {
     status: String,
     path: Option<String>,
     author_id: Option<i64>,
+    seo_title: Option<String>,
+    seo_description: Option<String>,
+    seo_canonical: Option<String>,
+    seo_noindex: bool,
     updated_at: Option<Timestamp>,
+}
+
+#[derive(db::FromRow, Serialize)]
+struct TermRow {
+    id: i64,
+    taxonomy: String,
+    name: String,
+    parent_id: Option<i64>,
+}
+
+#[derive(db::FromRow)]
+struct Id {
+    id: i64,
 }
 
 pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
@@ -132,6 +149,20 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
         .filter(|(status, _)| can_publish(&user) || matches!(*status, "draft" | "pending"))
         .copied()
         .collect();
+    let id = entry.id;
+    let categories: Vec<TermRow> =
+        db::query!("SELECT id, taxonomy, name, parent_id FROM terms WHERE taxonomy = 'category' ORDER BY name")
+            .select_as()
+            .await?;
+    let chosen: Vec<TermRow> = db::query!(
+        "SELECT t.id, t.taxonomy, t.name, t.parent_id FROM terms t JOIN entry_terms et ON et.term_id = t.id
+         WHERE et.entry_id = {id} ORDER BY et.position, t.name"
+    )
+    .select_as()
+    .await?;
+    let of = |taxonomy: &'static str| chosen.iter().filter(move |t| t.taxonomy == taxonomy);
+    // The site's Yoast templates, which an entry without its own uses.
+    let default = |setting: &str| site.seo.get(&format!("{setting}_{}", entry.kind)).cloned();
     Ok(inertia::render(
         "admin/Edit",
         props! {
@@ -139,6 +170,14 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
                 "id": entry.id, "kind": entry.kind, "title": entry.title, "content": entry.content,
                 "status": entry.status, "url": url,
                 "updated": entry.updated_at.map(|at| format!("{} at {}", site.date(at), site.local(at).strftime("%-I:%M %P"))),
+                "categories": of("category").map(|t| t.id).collect::<Vec<_>>(),
+                "tags": of("post_tag").map(|t| t.name.clone()).collect::<Vec<_>>(),
+                "seo_title": entry.seo_title, "seo_description": entry.seo_description,
+                "seo_canonical": entry.seo_canonical, "seo_noindex": entry.seo_noindex,
+            }),
+            "categories" => categories,
+            "seo_defaults" => serde_json::json!({
+                "title": default("seo_title"), "description": default("seo_description"),
             }),
             "statuses" => labels(&statuses),
             "locked" => locked(),
@@ -154,6 +193,23 @@ pub struct EntryForm {
     content: Option<String>,
     #[validate(required, one_of("publish", "draft", "pending", "private"))]
     status: String,
+    /// Category IDs. Posts only, as in WordPress.
+    #[serde(default)]
+    #[validate(max_items(100))]
+    categories: Vec<i64>,
+    /// Tag names; new ones are created.
+    #[serde(default)]
+    #[validate(max_items(100), each(max_length(200)))]
+    tags: Vec<String>,
+    /// Yoast templates, such as `%%title%% %%sep%% %%sitename%%`.
+    #[validate(max_length(500))]
+    seo_title: Option<String>,
+    #[validate(max_length(2000))]
+    seo_description: Option<String>,
+    #[validate(url, max_length(500))]
+    seo_canonical: Option<String>,
+    #[serde(default)]
+    seo_noindex: bool,
 }
 
 /// Saves an entry's title, content and status, keeps a revision of what was
@@ -180,8 +236,15 @@ pub async fn update(
     let now = laravel::now();
     db::table("entries")
         .filter(col("id").eq(id))
-        .update(values! { title: title.as_str(), content: content.as_str(), status: form.status.as_str(), updated_at: now.clone() })
+        .update(values! {
+            title: title.as_str(), content: content.as_str(), status: form.status.as_str(),
+            seo_title: form.seo_title.as_deref(), seo_description: form.seo_description.as_deref(),
+            seo_canonical: form.seo_canonical.as_deref(), seo_noindex: form.seo_noindex, updated_at: now.clone(),
+        })
         .await?;
+    if entry.kind == "post" {
+        save_terms(id, &form.categories, &form.tags).await?;
+    }
     if form.status == "publish" {
         db::table("entries")
             .filter(col("id").eq(id))
@@ -210,6 +273,70 @@ pub async fn update(
     Ok(Redirect::back().with("status", done))
 }
 
+/// Replaces a post's categories and tags, keeping its other terms, such as its
+/// format. Unknown category IDs are ignored, and tags are found by slug or created.
+async fn save_terms(id: i64, categories: &[i64], tags: &[String]) -> laravel::Result<()> {
+    let mut terms: Vec<i64> = db::table("terms")
+        .select(["id"])
+        .filter(col("taxonomy").eq("category"))
+        .filter(col("id").is_in(categories))
+        .get::<Id>()
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    terms.sort_by_key(|term| categories.iter().position(|c| c == term));
+    for name in tags.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
+        let slug = slug(name);
+        let found: Option<i64> = db::query!("SELECT id FROM terms WHERE taxonomy = 'post_tag' AND slug = {slug}")
+            .scalar()
+            .await?;
+        let tag = match found {
+            Some(tag) => tag,
+            None => {
+                db::table("terms")
+                    .insert_get_id(
+                        values! { taxonomy: "post_tag", name: name, slug: slug.as_str(), description: "" },
+                        "id",
+                    )
+                    .await?
+            }
+        };
+        if !terms.contains(&tag) {
+            terms.push(tag);
+        }
+    }
+
+    db::query!(
+        "DELETE FROM entry_terms WHERE entry_id = {id}
+         AND term_id IN (SELECT id FROM terms WHERE taxonomy IN ('category', 'post_tag'))"
+    )
+    .delete()
+    .await?;
+    for (position, term) in terms.iter().enumerate() {
+        let position = position as i64;
+        db::table("entry_terms")
+            .insert(values! { entry_id: id, term_id: *term, position: position })
+            .await?;
+    }
+    Ok(())
+}
+
+/// A term's slug as WordPress makes one: lowercase words joined by hyphens.
+fn slug(name: &str) -> String {
+    let lower: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let joined = lower
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    joined.chars().take(200).collect()
+}
+
 /// Why saving is turned off, if it is: while a WordPress site is still imported,
 /// it owns the content and the next import would replace any edit made here.
 fn locked() -> Option<&'static str> {
@@ -220,7 +347,8 @@ fn locked() -> Option<&'static str> {
 
 async fn editable(user: &User, id: i64) -> laravel::Result<Editing> {
     let entry: Option<Editing> = db::query!(
-        "SELECT id, type, title, content, status, path, author_id, updated_at FROM entries
+        "SELECT id, type, title, content, status, path, author_id, seo_title, seo_description, seo_canonical,
+                seo_noindex, updated_at FROM entries
          WHERE id = {id} AND type IN ('post', 'page')"
     )
     .select_one_as()

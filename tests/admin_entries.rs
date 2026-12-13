@@ -165,3 +165,95 @@ async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> la
     assert_eq!(title.as_deref(), Some("Hello"));
     Ok(())
 }
+
+#[derive(db::FromRow)]
+struct Linked {
+    taxonomy: String,
+    slug: String,
+}
+
+#[laravel::test]
+async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    seed(&editor).await?;
+    for (id, taxonomy, name, slug) in [
+        (7, "category", "News", "news"),
+        (8, "category", "Updates", "updates"),
+        (9, "post_tag", "Old", "old"),
+        (10, "post_format", "Aside", "post-format-aside"),
+    ] {
+        db::table("terms")
+            .insert(values! { id: id, taxonomy: taxonomy, name: name, slug: slug, description: "" })
+            .await?;
+    }
+    for term in [7, 9, 10] {
+        db::table("entry_terms")
+            .insert(values! { entry_id: 20, term_id: term, position: 0 })
+            .await?;
+    }
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .equals("entry.categories", json!([7]))
+        .equals("entry.tags", json!(["Old"]))
+        .has_count("categories", 2);
+
+    // Move it to Updates, keep Old, add a new tag, and give it its own SEO title.
+    // A tag's ID passed as a category is ignored.
+    app.put("/admin/entries/20")
+        .form([
+            ("title", "Hello"),
+            ("content", CONTENT),
+            ("status", "publish"),
+            ("categories[0]", "8"),
+            ("categories[1]", "9"),
+            ("tags[0]", "old"),
+            ("tags[1]", "Fresh Ideas"),
+            ("seo_title", "Custom %%sep%% %%sitename%%"),
+            ("seo_description", "All about hello."),
+            ("seo_noindex", "on"),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+
+    let linked: Vec<Linked> = db::query!(
+        "SELECT t.taxonomy, t.slug FROM entry_terms et JOIN terms t ON t.id = et.term_id
+         WHERE et.entry_id = 20 ORDER BY t.taxonomy, et.position"
+    )
+    .select_as()
+    .await?;
+    let linked: Vec<(&str, &str)> = linked.iter().map(|l| (l.taxonomy.as_str(), l.slug.as_str())).collect();
+    assert_eq!(
+        linked,
+        [
+            ("category", "updates"),
+            ("post_format", "post-format-aside"),
+            ("post_tag", "old"),
+            ("post_tag", "fresh-ideas")
+        ]
+    );
+
+    app.get("/hello/")
+        .await
+        .assert_see("<title>Custom - Acme</title>")
+        .assert_see(r#"<meta name="description" content="All about hello."/>"#)
+        .assert_see(r#"<meta name="robots" content="noindex, nofollow"/>"#);
+    app.get("/category/updates/").await.assert_ok().assert_see("Hello");
+    app.get("/category/news/").await.assert_not_found();
+
+    // A canonical URL must be a URL.
+    app.put("/admin/entries/20")
+        .form([
+            ("title", "Hello"),
+            ("content", CONTENT),
+            ("status", "publish"),
+            ("seo_canonical", "not a url"),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["seo_canonical"]);
+    Ok(())
+}
