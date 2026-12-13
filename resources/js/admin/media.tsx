@@ -16,6 +16,8 @@ export interface MediaItem {
         author: string | null;
     };
     url: string;
+    /** An image's files by size name, `full` being the original. */
+    sizes: Record<string, { url: string; width: number | null; height: number | null }>;
     date: string | null;
     /** Whether this user may change or delete it. */
     editable: boolean;
@@ -60,16 +62,21 @@ export function Thumbnail({ item, className }: { item: MediaItem; className?: st
 }
 
 /**
- * WordPress's "Featured image" dialog: pick one of the library's newest images,
- * search them, or upload one, which is then picked.
+ * WordPress's media dialog, as the featured image and image blocks open it:
+ * pick one of the library's newest images, search them, or upload one, which
+ * is then picked.
  */
 export function MediaPicker({
+    title = 'Featured image',
+    action = 'Set featured image',
     entry,
     chosen,
     error,
     onChoose,
     onClose,
 }: {
+    title?: string;
+    action?: string;
     entry: number;
     chosen: number | null;
     error?: string;
@@ -107,11 +114,11 @@ export function MediaPicker({
         <dialog
             ref={dialog}
             onClose={onClose}
-            aria-label="Featured image"
+            aria-label={title}
             className="m-auto flex h-[80vh] w-[min(56rem,90vw)] flex-col rounded-sm bg-white p-0 text-sm text-[#1b1b18] backdrop:bg-black/50"
         >
             <header className="flex items-center gap-4 border-b border-[#19140035] px-5 py-3">
-                <h2 className="text-lg font-medium">Featured image</h2>
+                <h2 className="text-lg font-medium">{title}</h2>
                 <button
                     type="button"
                     onClick={() => input.current?.click()}
@@ -185,7 +192,7 @@ export function MediaPicker({
                     onClick={() => picked && onChoose(picked)}
                     className="rounded-sm bg-[#1b1b18] px-4 py-2 font-medium text-white hover:bg-black disabled:opacity-50"
                 >
-                    Set featured image
+                    {action}
                 </button>
             </footer>
         </dialog>

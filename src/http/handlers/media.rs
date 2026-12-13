@@ -28,6 +28,8 @@ pub struct Filter {
     #[default]
     #[validate(max_length(200))]
     search: String,
+    /// One item, such as an image block's, to read its sizes.
+    id: Option<i64>,
 }
 
 #[derive(db::FromRow, Serialize)]
@@ -44,6 +46,9 @@ struct Row {
     author_id: Option<i64>,
     author: Option<String>,
     created_at: Option<Timestamp>,
+    #[db(json)]
+    #[serde(skip)]
+    sizes: Option<serde_json::Value>,
 }
 
 /// WordPress's media library: newest first, with each item's details.
@@ -68,7 +73,11 @@ pub async fn library(
 ) -> laravel::Result<Json<Vec<serde_json::Value>>> {
     uploader(&user)?;
     let site = Site::load().await?;
-    let images: Vec<Row> = rows(&filter.search, true).limit(60).get().await?;
+    let images: Vec<Row> = rows(&filter.search, true)
+        .when_some(filter.id, |query, id| query.filter(col("m.id").eq(id)))
+        .limit(60)
+        .get()
+        .await?;
     Ok(Json(images.into_iter().map(|row| item(&site, &user, row)).collect()))
 }
 
@@ -90,6 +99,7 @@ fn rows(search: &str, images_only: bool) -> db::Builder {
             col("u.name").alias("author"),
             col("m.created_at"),
         ))
+        .add_select([col("m.sizes")])
         .when(images_only, |query| {
             query.filter(col("m.mime_type").starts_with("image/"))
         })
@@ -105,9 +115,29 @@ fn rows(search: &str, images_only: bool) -> db::Builder {
 
 fn item(site: &Site, user: &User, row: Row) -> serde_json::Value {
     let url = site.media_url(&row.file);
+    // Each size an image block may show, as WordPress's editor offers them.
+    let folder = row.file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let mut sizes = serde_json::Map::new();
+    for (name, size) in row.sizes.iter().flat_map(|s| s.as_object()).flatten() {
+        if let Some(file) = size["file"].as_str().filter(|f| !f.contains('/')) {
+            let path = if folder.is_empty() {
+                file.to_owned()
+            } else {
+                format!("{folder}/{file}")
+            };
+            sizes.insert(
+                name.clone(),
+                serde_json::json!({ "url": site.media_url(&path), "width": size["width"], "height": size["height"] }),
+            );
+        }
+    }
+    sizes.insert(
+        "full".to_owned(),
+        serde_json::json!({ "url": url, "width": row.width, "height": row.height }),
+    );
     let date = row.created_at.map(|at| site.date(at));
     let editable = can_edit(user, row.author_id);
-    serde_json::json!({ "media": row, "url": url, "date": date, "editable": editable })
+    serde_json::json!({ "media": row, "url": url, "sizes": sizes, "date": date, "editable": editable })
 }
 
 #[laravel::input]

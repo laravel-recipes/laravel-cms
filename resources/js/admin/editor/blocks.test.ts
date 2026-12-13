@@ -77,3 +77,42 @@ test('classic content without blocks is kept as one locked block', () => {
     expect(types(classic)).toEqual(['wpLocked']);
     expect(roundTrip(classic)).toBe(classic);
 });
+
+test("Gutenberg's image blocks open as editable images, except a caption bound to other data", () => {
+    const images = names.filter((name) => /^core__image(__|$)/.test(name));
+    const locked = images.filter((name) => types(serialized(name)).includes('wpLocked'));
+    expect(images.length).toBe(17);
+    expect(locked).toEqual(['core__image__caption-block-bindings']);
+});
+
+test('an edited or inserted image is written as WordPress writes it', () => {
+    const up = 'https://acme.test/wp-content/uploads/2026/12';
+    const content =
+        `<!-- wp:image {"id":46,"sizeSlug":"large","linkDestination":"media","className":"framed"} -->\n` +
+        `<figure class="wp-block-image size-large framed"><a href="${up}/photo.jpg"><img src="${up}/photo-1024x682.jpg" alt="" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em></figcaption></figure>\n` +
+        `<!-- /wp:image -->`;
+    const doc = schema.nodeFromJSON(toDocument(content, schema));
+    expect(doc.child(0).attrs).toMatchObject({ id: 46, alt: '', caption: 'A <em>photo</em>', sizeSlug: 'large' });
+
+    // Show it at medium size with alternative text, then add another image, uncaptioned, after it.
+    const image = doc.child(0);
+    const edited = doc.copy(
+        Fragment.fromArray([
+            image.type.create({
+                ...image.attrs,
+                url: `${up}/photo-300x200.jpg`,
+                sizeSlug: 'medium',
+                alt: 'A "big" photo',
+            }),
+            schema.nodes.wpImage.create({ id: 47, url: `${up}/wide.png`, alt: '', caption: '', sizeSlug: 'full' }),
+        ]),
+    );
+    expect(toContent(edited)).toBe(
+        `<!-- wp:image {"id":46,"sizeSlug":"medium","linkDestination":"media","className":"framed"} -->\n` +
+            `<figure class="wp-block-image size-medium framed"><a href="${up}/photo.jpg"><img src="${up}/photo-300x200.jpg" alt="A &quot;big&quot; photo" class="wp-image-46"/></a><figcaption class="wp-element-caption">A <em>photo</em></figcaption></figure>\n` +
+            `<!-- /wp:image -->\n\n` +
+            `<!-- wp:image {"id":47,"sizeSlug":"full","linkDestination":"none"} -->\n` +
+            `<figure class="wp-block-image size-full"><img src="${up}/wide.png" alt="" class="wp-image-47"/></figure>\n` +
+            `<!-- /wp:image -->`,
+    );
+});

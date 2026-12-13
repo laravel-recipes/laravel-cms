@@ -27,6 +27,12 @@ export interface Wp {
     before?: string;
     /** Text after the last block. */
     after?: string;
+    /** An image's link, as its opening tag, such as `<a href="...">`. */
+    link?: string;
+    /** An image's caption's opening tag, such as `<figcaption class="wp-element-caption">`. */
+    captionOpen?: string;
+    /** An image's own classes besides `wp-image-12`, and its style, title and role, as read. */
+    img?: { classes: string[]; style: string | null; title: string | null; role: string | null };
 }
 
 /** The block types the editor edits, by WordPress name. */
@@ -38,6 +44,7 @@ export const EDITABLE = [
     'core/quote',
     'core/separator',
     'core/code',
+    'core/image',
 ];
 
 /** Content as the editor's document. */
@@ -75,6 +82,10 @@ export function toContent(doc: Node): string {
     let after = '';
     doc.forEach((node) => {
         if (node.type.name === 'paragraph' && node.childCount === 0 && !node.attrs.wp) {
+            return;
+        }
+        // An image block nobody picked an image for.
+        if (node.type.name === 'wpImage' && !node.attrs.url) {
             return;
         }
         const wp = node.attrs.wp as Wp | null;
@@ -146,6 +157,8 @@ export function save(node: Node): string {
                 attrs,
                 wp?.open ?? '<hr class="wp-block-separator has-alpha-channel-opacity"/>',
             );
+        case 'wpImage':
+            return comment('core/image', imageAttrs(node, attrs), imageHtml(node, wp));
         case 'codeBlock': {
             const code = escape(node.textContent);
             return comment(
@@ -241,6 +254,38 @@ function read(block: Block, schema: Schema): JSONContent | null {
         case 'core/separator':
             wp.open = block.innerHTML.trim();
             return wp.open.startsWith('<hr') ? { type: 'horizontalRule', attrs: { wp } } : null;
+        case 'core/image': {
+            const html = block.innerHTML.trim();
+            const found =
+                /^(<figure\b[^>]*>)(?:(<a\b[^>]*>)(<img\b[^>]*>)<\/a>|(<img\b[^>]*>))(?:(<figcaption\b[^>]*>)([\s\S]*?)<\/figcaption>)?<\/figure>$/.exec(
+                    html,
+                );
+            const img = found && only(found[3] ?? found[4], 'img');
+            if (!found || !img || block.innerBlocks.length > 0) {
+                return null;
+            }
+            const classes = (img.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+            const id = Number(/^wp-image-(\d+)$/.exec(classes.find((c) => /^wp-image-\d+$/.test(c)) ?? '')?.[1] ?? 0);
+            wp.open = found[1];
+            wp.link = found[2];
+            wp.captionOpen = found[5];
+            wp.img = {
+                classes: classes.filter((c) => !/^wp-image-\d+$/.test(c)),
+                style: img.getAttribute('style'),
+                title: img.getAttribute('title'),
+                role: img.getAttribute('role'),
+            };
+            const attrs = {
+                id: id || null,
+                url: img.getAttribute('src') ?? '',
+                alt: img.getAttribute('alt') ?? '',
+                caption: found[6] ?? '',
+                href: found[2] ? (only(`${found[2]}</a>`, 'a')?.getAttribute('href') ?? null) : null,
+                sizeSlug: typeof block.attrs.sizeSlug === 'string' ? block.attrs.sizeSlug : null,
+                wp,
+            };
+            return { type: 'wpImage', attrs };
+        }
         case 'core/code': {
             const element = only(block.innerHTML, 'pre');
             const code = element?.firstElementChild;
@@ -301,6 +346,67 @@ function inline(node: Node): string {
     const container = document.createElement('div');
     container.appendChild(DOMSerializer.fromSchema(node.type.schema).serializeFragment(node.content, { document }));
     return container.innerHTML;
+}
+
+/** An image block's comment attributes: what was read, with its ID and size as they are now. */
+function imageAttrs(node: Node, attrs: Attributes): Attributes {
+    const id = node.attrs.id as number | null;
+    const size = node.attrs.sizeSlug as string | null;
+    // A new block's attributes, in the order WordPress's editor writes them.
+    const fresh = !(node.attrs.wp as Wp | null)?.open;
+    if (id) {
+        attrs.id = id;
+    } else {
+        delete attrs.id;
+    }
+    if (size) {
+        attrs.sizeSlug = size;
+    } else {
+        delete attrs.sizeSlug;
+    }
+    if (fresh) {
+        attrs.linkDestination = 'none';
+    }
+    return attrs;
+}
+
+/** An image block's HTML as WordPress's image block saves it. */
+function imageHtml(node: Node, wp: Wp | null): string {
+    const { id, url, alt, caption, sizeSlug } = node.attrs as {
+        id: number | null;
+        url: string;
+        alt: string;
+        caption: string;
+        sizeSlug: string | null;
+    };
+    const size = sizeSlug ? `size-${sizeSlug}` : '';
+    let open = wp?.open ?? `<figure class="wp-block-image${size ? ` ${size}` : ''}">`;
+    if (wp?.open) {
+        // Swap its size class, keeping the rest of the wrapper as it was read.
+        open = / size-[\w-]+/.test(open)
+            ? open.replace(/ size-[\w-]+/, size ? ` ${size}` : '')
+            : size
+              ? open.replace(/class="([^"]*)"/, `class="$1 ${size}"`)
+              : open;
+    }
+    const extra = wp?.img ?? { classes: [], style: null, title: null, role: null };
+    const classes = [...extra.classes, ...(id ? [`wp-image-${id}`] : [])].join(' ');
+    const attribute = (name: string, value: string | null) => (value === null ? '' : ` ${name}="${quote(value)}"`);
+    const img = `<img src="${quote(url)}" alt="${quote(alt)}"${attribute('class', classes || null)}${attribute('style', extra.style)}${attribute('title', extra.title)}${attribute('role', extra.role)}/>`;
+    const href = node.attrs.href as string | null;
+    const link = wp?.link && href !== null ? wp.link.replace(/href="[^"]*"/, `href="${quote(href)}"`) : wp?.link;
+    const figcaption = caption
+        ? `${wp?.captionOpen ?? '<figcaption class="wp-element-caption">'}${caption}</figcaption>`
+        : '';
+    return `${open}${link ? `${link}${img}</a>` : img}${figcaption}</figure>`;
+}
+
+/** An attribute value as WordPress's `escapeAttribute` writes it. */
+function quote(value: string): string {
+    return value
+        .replace(/&(?!([a-z0-9]+|#[0-9]+|#x[a-f0-9]+);)/gi, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/>/g, '&gt;');
 }
 
 function escape(text: string): string {

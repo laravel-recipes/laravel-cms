@@ -75,7 +75,12 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
                         aria-label="Title"
                         className="w-full rounded-sm border border-[#19140035] bg-white px-4 py-3 text-2xl font-medium focus:border-[#1b1b18] focus:outline-none"
                     />
-                    <Editor content={entry.content} onChange={(content) => form.setData('content', content)} />
+                    <Editor
+                        content={entry.content}
+                        entry={entry.id}
+                        canUpload={can_upload}
+                        onChange={(content) => form.setData('content', content)}
+                    />
                 </div>
                 <aside className="w-72 shrink-0 space-y-4">
                     <Panel title="Publish">

@@ -22,6 +22,7 @@ const Wp = Extension.create({
                     'blockquote',
                     'horizontalRule',
                     'codeBlock',
+                    'wpImage',
                     'wpLocked',
                 ],
                 attributes: { wp: { default: null, keepOnSplit: false, rendered: false } },
@@ -51,6 +52,39 @@ export const Locked = Node.create({
     },
 });
 
+/**
+ * WordPress's image block: an image from the media library at one of its sizes,
+ * with alternative text and a caption. Its node view edits them.
+ */
+export const Image = Node.create<{ entry: number; canUpload: boolean }>({
+    name: 'wpImage',
+    group: 'block',
+    atom: true,
+    selectable: true,
+    draggable: true,
+    addOptions() {
+        return { entry: 0, canUpload: false };
+    },
+    addAttributes() {
+        return {
+            id: { default: null, rendered: false },
+            url: { default: '', rendered: false },
+            alt: { default: '', rendered: false },
+            /** The caption as HTML. */
+            caption: { default: '', rendered: false },
+            sizeSlug: { default: null, rendered: false },
+            /** Where its link goes, when it has one: for a link to the media file, the full-size file. */
+            href: { default: null, rendered: false },
+        };
+    },
+    parseHTML() {
+        return [{ tag: 'figure[data-wp-image]' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+        return ['figure', mergeAttributes(HTMLAttributes, { 'data-wp-image': '' })];
+    },
+});
+
 export const extensions = [
     StarterKit.configure({
         // WordPress's formats: no underline, and links without the attributes Tiptap adds.
@@ -60,5 +94,6 @@ export const extensions = [
         trailingNode: false,
     }),
     Wp,
+    Image,
     Locked,
 ];
