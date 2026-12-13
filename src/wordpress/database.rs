@@ -320,6 +320,22 @@ fn media(post: &WpPost, meta: &[WpMeta]) -> Media {
         description: post.post_content.clone(),
         width: dimension("width"),
         height: dimension("height"),
+        sizes: match sizes.as_ref().and_then(|s| s.get("sizes")) {
+            Some(Php::Array(sizes)) => sizes
+                .iter()
+                .filter_map(|(name, size)| {
+                    let file = size.get("file")?.as_str()?;
+                    let value = serde_json::json!({
+                        "file": file,
+                        "width": size.get("width").and_then(Php::as_int),
+                        "height": size.get("height").and_then(Php::as_int),
+                        "mime_type": size.get("mime-type").and_then(Php::as_str),
+                    });
+                    Some((name.clone(), value))
+                })
+                .collect(),
+            _ => Default::default(),
+        },
         author_id: post.post_author,
         parent_id: post.post_parent,
         date_gmt: post.post_date_gmt.clone(),

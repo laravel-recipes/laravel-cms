@@ -292,28 +292,67 @@ pub async fn uploaded(Params(file): Params<String>) -> laravel::Result<Response>
     .with_header("cache-control", "public, max-age=0, s-maxage=300"))
 }
 
-/// The stored file a path names, or the original of a resized copy.
+/// The stored file a path names: an item's original, one of its resized copies,
+/// or a file outside the library that was copied over. A resized copy that isn't
+/// on the disk, or that WordPress's metadata doesn't list, falls back to its original.
 async fn original(file: &str) -> laravel::Result<Option<String>> {
-    let resized = Regex::new(r"^(.+)-\d+x\d+(\.[A-Za-z0-9]+)$").unwrap();
+    let disk = storage::disk(DISK)?;
+    // `boiler-1024x683.jpg` comes from `boiler.jpg`, or from `boiler-scaled.jpg`,
+    // the copy WordPress keeps of a big image, which `boiler.jpg` also stands for.
+    let resized = Regex::new(r"^(.+?)(?:-\d+x\d+)?(\.[A-Za-z0-9]+)$").unwrap();
     let mut candidates = vec![file.to_owned()];
     if let Some(parts) = resized.captures(file) {
         candidates.push(format!("{}{}", &parts[1], &parts[2]));
         candidates.push(format!("{}-scaled{}", &parts[1], &parts[2]));
     }
-    #[derive(db::FromRow)]
-    struct Stored {
-        file: String,
-    }
+    candidates.dedup();
     let stored: Vec<Stored> = db::table("media")
-        .select(["file"])
+        .select(["file", "sizes"])
         .filter(col("file").is_in(&candidates))
         .get()
         .await?;
-    if let Some(found) = candidates.iter().find(|c| stored.iter().any(|s| &s.file == *c)) {
-        return Ok(Some(found.clone()));
+    for candidate in &candidates {
+        let Some(item) = stored.iter().find(|s| &s.file == candidate) else {
+            continue;
+        };
+        if candidate != file && resized_copies(item).contains(&file.to_owned()) && disk.exists(file).await? {
+            return Ok(Some(file.to_owned()));
+        }
+        return Ok(Some(item.file.clone()));
     }
-    // Files WordPress kept outside its library, when they were copied to the disk.
-    Ok(storage::disk(DISK)?.exists(file).await?.then(|| file.to_owned()))
+    Ok(disk.exists(file).await?.then(|| file.to_owned()))
+}
+
+/// An item's file and the resized copies WordPress made of it.
+#[derive(db::FromRow)]
+pub struct Stored {
+    pub file: String,
+    #[db(json)]
+    pub sizes: Option<serde_json::Value>,
+}
+
+/// The paths of an item's resized copies, which sit beside its file.
+pub fn resized_copies(item: &Stored) -> Vec<String> {
+    let folder = item.file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let mut files: Vec<String> = item
+        .sizes
+        .as_ref()
+        .and_then(|sizes| sizes.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, size)| size["file"].as_str())
+        .filter(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'))
+        .map(|name| {
+            if folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{folder}/{name}")
+            }
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// WordPress's `upload_files`: administrators, editors and authors, not contributors.

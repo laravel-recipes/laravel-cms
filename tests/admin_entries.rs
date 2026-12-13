@@ -178,17 +178,19 @@ struct Linked {
 async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> laravel::Result<()> {
     let editor = person("ed", "editor").await?;
     seed(&editor).await?;
+    // IDs well past the terms sequence, which other tests advance and rollbacks
+    // don't rewind, so the new tag below can't be given one of them.
     for (id, taxonomy, name, slug) in [
-        (7, "category", "News", "news"),
-        (8, "category", "Updates", "updates"),
-        (9, "post_tag", "Old", "old"),
-        (10, "post_format", "Aside", "post-format-aside"),
+        (900_000_007, "category", "News", "news"),
+        (900_000_008, "category", "Updates", "updates"),
+        (900_000_009, "post_tag", "Old", "old"),
+        (900_000_010, "post_format", "Aside", "post-format-aside"),
     ] {
         db::table("terms")
             .insert(values! { id: id, taxonomy: taxonomy, name: name, slug: slug, description: "" })
             .await?;
     }
-    for term in [7, 9, 10] {
+    for term in [900_000_007, 900_000_009, 900_000_010] {
         db::table("entry_terms")
             .insert(values! { entry_id: 20, term_id: term, position: 0 })
             .await?;
@@ -198,7 +200,7 @@ async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> larave
         .acting_as(&editor)
         .await
         .assert_inertia()
-        .equals("entry.categories", json!([7]))
+        .equals("entry.categories", json!([900_000_007]))
         .equals("entry.tags", json!(["Old"]))
         .has_count("categories", 2);
 
@@ -209,8 +211,8 @@ async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> larave
             ("title", "Hello"),
             ("content", CONTENT),
             ("status", "publish"),
-            ("categories[0]", "8"),
-            ("categories[1]", "9"),
+            ("categories[0]", "900000008"),
+            ("categories[1]", "900000009"),
             ("tags[0]", "old"),
             ("tags[1]", "Fresh Ideas"),
             ("seo_title", "Custom %%sep%% %%sitename%%"),
@@ -381,12 +383,12 @@ async fn uploads_wait_until_wordpress_stops_being_imported(app: Application) -> 
     Ok(())
 }
 
-async fn library(files: &[&str]) -> laravel::Result<()> {
-    for file in files {
+async fn library(files: &[(&str, Value)]) -> laravel::Result<()> {
+    for (file, sizes) in files {
         db::table("media")
             .insert(values! {
                 slug: "file", title: "File", file: *file, mime_type: "image/jpeg", alt: "", caption: "",
-                description: "",
+                description: "", sizes: sizes.clone(),
             })
             .await?;
     }
@@ -397,14 +399,33 @@ async fn library(files: &[&str]) -> laravel::Result<()> {
 async fn old_upload_links_go_to_the_media_disk_after_cutover(app: Application) -> laravel::Result<()> {
     let disk = storage::fake("public")?;
     seed(&person("ed", "editor").await?).await?;
-    library(&["2026/12/handout.pdf", "2026/12/boiler-scaled.jpg", "2026/12/boiler.png"]).await?;
-    disk.put("2026/12/plugin.css", "body {}").await?;
+    let sizes = json!({
+        "large": { "file": "boiler-1024x683.jpg" },
+        "medium": { "file": "boiler-300x200.jpg" },
+    });
+    library(&[
+        ("2026/12/handout.pdf", json!({})),
+        ("2026/12/boiler-scaled.jpg", sizes),
+        ("2026/12/boiler.png", json!({})),
+    ])
+    .await?;
+    for file in [
+        "2026/12/plugin.css",
+        "2026/12/boiler-1024x683.jpg",
+        "2026/12/boiler-640x480.jpg",
+    ] {
+        disk.put(file, "copied").await?;
+    }
 
-    // A resized copy goes to its original, the `-scaled` one for a big image,
-    // where the other extension's file doesn't count.
+    // A resized copy WordPress listed and that was copied is served itself.
+    // Others go to the original, the `-scaled` one for a big image, as does the
+    // big image's own name, and the other extension's file doesn't count.
     for (link, file) in [
         ("2026/12/handout.pdf", "2026/12/handout.pdf"),
-        ("2026/12/boiler-1024x683.jpg", "2026/12/boiler-scaled.jpg"),
+        ("2026/12/boiler-1024x683.jpg", "2026/12/boiler-1024x683.jpg"),
+        ("2026/12/boiler-300x200.jpg", "2026/12/boiler-scaled.jpg"),
+        ("2026/12/boiler-640x480.jpg", "2026/12/boiler-scaled.jpg"),
+        ("2026/12/boiler.jpg", "2026/12/boiler-scaled.jpg"),
         ("2026/12/plugin.css", "2026/12/plugin.css"),
     ] {
         let response = app.get(format!("/wp-content/uploads/{link}")).await;

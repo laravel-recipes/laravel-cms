@@ -486,6 +486,22 @@ fn media(item: &Value) -> Media {
         description: raw(&item["description"]),
         width: details["width"].as_i64(),
         height: details["height"].as_i64(),
+        sizes: details["sizes"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            // REST adds `full`, which is the original itself.
+            .filter(|(name, _)| *name != "full")
+            .filter_map(|(name, size)| {
+                let value = serde_json::json!({
+                    "file": size["file"].as_str()?,
+                    "width": size["width"].as_i64(),
+                    "height": size["height"].as_i64(),
+                    "mime_type": size["mime_type"].as_str(),
+                });
+                Some((name.clone(), value))
+            })
+            .collect(),
         author_id: int(&item["author"]),
         parent_id: int(&item["post"]),
         date_gmt: gmt(&item["date_gmt"]),

@@ -3,7 +3,7 @@ use laravel::db::{self, col};
 use laravel::http::client;
 use laravel::storage;
 
-use crate::http::handlers::media::DISK;
+use crate::http::handlers::media::{DISK, Stored, resized_copies};
 
 #[derive(db::FromRow)]
 struct Setting {
@@ -11,12 +11,7 @@ struct Setting {
     value: serde_json::Value,
 }
 
-#[derive(db::FromRow)]
-struct File {
-    file: String,
-}
-
-/// Copy imported media files from WordPress's uploads folder to the media disk,
+/// Copy imported media files, with the resized copies WordPress made of images, from WordPress's uploads folder to the media disk,
 /// skipping files already there. Run it before cutover, while WordPress still
 /// answers on its own address, and again just before DNS moves. Safe to run again.
 #[command("media:copy")]
@@ -48,10 +43,19 @@ pub async fn media_copy(
         }
     };
     let disk = storage::disk(DISK)?;
-    let files: Vec<File> = db::query!("SELECT file FROM media ORDER BY id").select_as().await?;
-    let (mut copied, mut failed) = (0, 0);
-    for File { file } in &files {
+    let items: Vec<Stored> = db::table("media")
+        .select(["file", "sizes"])
+        .order_by(col("id"))
+        .get()
+        .await?;
+    let files: Vec<String> = items
+        .iter()
+        .flat_map(|item| std::iter::once(item.file.clone()).chain(resized_copies(item)))
+        .collect();
+    let (mut copied, mut present, mut failed) = (0, 0, 0);
+    for file in &files {
         if disk.exists(file).await? {
+            present += 1;
             continue;
         }
         let url = format!("{}/{}", from.trim_end_matches('/'), file);
@@ -69,8 +73,7 @@ pub async fn media_copy(
         }
     }
     console.success(format!(
-        "Copied {copied} of {} media files from {from}; {failed} failed",
-        files.len()
+        "Copied {copied} media files from {from}; {present} were already copied and {failed} failed"
     ));
     Ok(())
 }

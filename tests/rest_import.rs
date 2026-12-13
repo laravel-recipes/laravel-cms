@@ -71,6 +71,25 @@ fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake
                 "categories": [2], "meta": {}, "featured_media": 0, "template": "",
                 "permalink_template": "https://wp.test/%postname%/",
             }]),
+            "/wp/v2/media" => json!([{
+                "id": 12, "slug": "boiler", "title": { "raw": "Boiler" }, "caption": { "raw": "" },
+                "description": { "raw": "" }, "alt_text": "", "mime_type": "image/jpeg", "author": 1, "post": 10,
+                "source_url": "https://wp.test/wp-content/uploads/2026/12/boiler-scaled.jpg",
+                "date_gmt": "2026-12-01T09:00:00", "modified_gmt": "2026-12-01T09:00:00",
+                "media_details": {
+                    "file": "2026/12/boiler-scaled.jpg", "width": 2560, "height": 1707,
+                    "sizes": {
+                        "medium": {
+                            "file": "boiler-300x200.jpg", "width": 300, "height": 200, "mime_type": "image/jpeg",
+                            "source_url": "https://wp.test/wp-content/uploads/2026/12/boiler-300x200.jpg",
+                        },
+                        "full": {
+                            "file": "boiler-scaled.jpg", "width": 2560, "height": 1707, "mime_type": "image/jpeg",
+                            "source_url": "https://wp.test/wp-content/uploads/2026/12/boiler-scaled.jpg",
+                        },
+                    },
+                },
+            }]),
             "/wp/v2/categories" => json!([
                 { "id": 2, "name": "News", "slug": "news", "description": "", "parent": 0 },
             ]),
@@ -162,6 +181,14 @@ async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) ->
         .await?;
     assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
     app.get("/hello/").await.assert_ok().assert_see("Hi.");
+    // Resized copies keep their names; REST's `full` is the original itself.
+    let sizes: Option<Value> = db::query!("SELECT sizes FROM media WHERE id = 12").scalar().await?;
+    assert_eq!(
+        sizes,
+        Some(
+            json!({ "medium": { "file": "boiler-300x200.jpg", "width": 300, "height": 200, "mime_type": "image/jpeg" } })
+        )
+    );
     Ok(())
 }
 

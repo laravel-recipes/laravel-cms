@@ -89,6 +89,9 @@ pub struct Media {
     pub description: String,
     pub width: Option<i64>,
     pub height: Option<i64>,
+    /// The resized copies WordPress made, by size name, each with its `file`
+    /// (beside the original), `width`, `height` and `mime_type`.
+    pub sizes: serde_json::Map<String, serde_json::Value>,
     pub author_id: i64,
     pub parent_id: i64,
     pub date_gmt: String,

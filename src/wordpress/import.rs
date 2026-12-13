@@ -497,6 +497,7 @@ async fn import_media(media: &[Media], report: &mut Report) -> laravel::Result<(
                 id: m.id, slug: m.slug.as_str(), title: m.title.as_str(), file: m.file.as_str(),
                 mime_type: m.mime_type.as_str(), alt: m.alt.as_str(), caption: m.caption.as_str(),
                 description: m.description.as_str(), width: m.width, height: m.height,
+                sizes: serde_json::Value::Object(m.sizes.clone()),
                 author_id: nonzero(m.author_id), entry_id: nonzero(m.parent_id),
                 created_at: datetime(&m.date_gmt), updated_at: datetime(&m.modified_gmt),
             }
@@ -518,6 +519,7 @@ async fn import_media(media: &[Media], report: &mut Report) -> laravel::Result<(
                     "description",
                     "width",
                     "height",
+                    "sizes",
                     "author_id",
                     "entry_id",
                     "created_at",
