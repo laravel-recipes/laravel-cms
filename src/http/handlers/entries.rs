@@ -91,6 +91,20 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
     if let Some(page) = Page::stored(requested).await? {
         return Ok(respond(page));
     }
+    // A list's first page has no `page/1` of its own. WordPress serves it there
+    // too; one URL keeps one copy at the edge.
+    if let Some(first) = Regex::new("^(.*?)/page/1(/?)$").unwrap().captures(requested) {
+        let target = match format!("{}{}", &first[1], &first[2]) {
+            path if path.is_empty() => "/".to_owned(),
+            path => path,
+        };
+        if Page::stored(&target).await?.is_some() {
+            return Ok(Redirect::to(target)
+                .permanent()
+                .into_response()
+                .with_header("cache-control", REDIRECT_CACHE));
+        }
+    }
 
     let site = Site::load().await?;
     let path = requested.trim_matches('/');

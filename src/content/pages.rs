@@ -10,7 +10,6 @@ use laravel::db::{self, values};
 use laravel::http::client;
 use laravel::prelude::*;
 use laravel::process::Process;
-use laravel::time::Dates;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,7 +18,7 @@ use sha2::{Digest, Sha256};
 use super::blocks::{self, BlockData};
 use super::render::{self, Context, Image};
 use super::seo;
-use super::{Entry, Media, Site};
+use super::{Entry, Listed, Media, Site, term_path};
 use crate::config::services::Cloud;
 
 /// More stale paths than this purge the whole environment in one call.
@@ -87,6 +86,9 @@ struct StoredHash {
 pub async fn refresh() -> laravel::Result<Refresh> {
     let site = Site::load().await?;
     let mut drafts = BTreeMap::new();
+    if site.pretty {
+        drafts.extend(archives(&site).await?);
+    }
     drafts.insert("/".to_owned(), home_draft(&site).await?);
     drafts.insert(NOT_FOUND.to_owned(), not_found_draft(&site)?);
     for entry in Entry::public().await? {
@@ -323,14 +325,25 @@ async fn home_draft(site: &Site) -> laravel::Result<Draft> {
             None => not_found_draft(site),
         },
         None => {
-            let head = Head {
-                title: site.name.clone(),
-                description: None,
-                canonical: Some(absolute("/")),
-                noindex: false,
-            };
-            posts_draft(site, head).await
+            let posts = Listed::all().await?;
+            let mut pages = listing(site, "", &posts.iter().collect::<Vec<_>>(), None, |page| {
+                home_head(site, page)
+            });
+            Ok(pages.remove(0).1)
         }
+    }
+}
+
+fn home_head(site: &Site, page: Option<(usize, usize)>) -> Head {
+    let vars = seo::Vars {
+        page,
+        ..vars(site, &site.name)
+    };
+    Head {
+        title: seo::fill("%%sitename%% %%page%%", &vars),
+        description: None,
+        canonical: None,
+        noindex: false,
     }
 }
 
@@ -338,7 +351,12 @@ async fn home_draft(site: &Site) -> laravel::Result<Draft> {
 async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
     let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
     if Some(entry.id) == site.posts_page_id {
-        return posts_draft(site, entry_head(site, &entry, &url)).await;
+        let posts = Listed::all().await?;
+        let path = entry.path.clone().unwrap_or_default();
+        let mut pages = listing(site, &path, &posts.iter().collect::<Vec<_>>(), None, |page| {
+            entry_head(site, &entry, page)
+        });
+        return Ok(pages.remove(0).1);
     }
 
     let gallery_ids = gallery_ids(&entry.content);
@@ -386,14 +404,15 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
         .iter()
         .map(|c| CommentProps {
             author_name: &c.author_name,
-            date: c.created_at.map(|at| at.format("%B %-d, %Y")).unwrap_or_default(),
+            date: c.created_at.map(|at| site.date(at)).unwrap_or_default(),
             // Commenters write limited HTML, which WordPress filters the same way.
             html: format!("<p>{}</p>", ammonia::clean(&c.content).replace('\n', "<br>")),
         })
         .collect();
 
-    let head = entry_head(site, &entry, &url);
-    let date = (entry.kind == "post").then(|| entry.date()).flatten();
+    let head = entry_head(site, &entry, None);
+    let entry_date = entry.published_at.map(|at| site.date(at));
+    let date = entry_date.clone().filter(|_| entry.kind == "post");
     let mut draft = Draft::new(
         200,
         "entry",
@@ -402,7 +421,7 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
             "site": site,
             "entry": {
                 "id": entry.id, "kind": entry.kind, "title": entry.title, "url": url,
-                "date": entry.date(), "datetime": entry.published_at.map(blocks::iso8601),
+                "date": entry_date, "datetime": entry.published_at.map(blocks::iso8601),
             },
             "date": date,
             "featured": featured,
@@ -415,15 +434,14 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
 }
 
 /// An entry's head tags, with Yoast's title and description templates filled in:
-/// the entry's own, else the site's default for its type.
-fn entry_head(site: &Site, entry: &Entry, url: &str) -> Head {
-    let entry_date = entry.date();
+/// the entry's own, else the site's default for its type. `page` says which page
+/// of the latest posts this is, on the posts page.
+fn entry_head(site: &Site, entry: &Entry, page: Option<(usize, usize)>) -> Head {
+    let entry_date = entry.published_at.map(|at| site.date(at));
     let vars = seo::Vars {
-        separator: seo::separator(site.seo.get("seo_separator").map(String::as_str).unwrap_or_default()),
-        title: &entry.title,
-        sitename: &site.name,
-        sitedesc: &site.tagline,
         date: entry_date.as_deref(),
+        page,
+        ..vars(site, &entry.title)
     };
     let template = |own: &Option<String>, setting: &str| {
         own.as_deref()
@@ -432,18 +450,30 @@ fn entry_head(site: &Site, entry: &Entry, url: &str) -> Head {
             .map(|template| seo::fill(template, &vars))
             .filter(|filled| !filled.is_empty())
     };
+    let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
+    let canonical = entry.seo_canonical.clone().filter(|c| !c.is_empty());
     Head {
-        title: template(&entry.seo_title, "seo_title")
-            .unwrap_or_else(|| format!("{} {} {}", entry.title, vars.separator, site.name)),
+        title: template(&entry.seo_title, "seo_title").unwrap_or_else(|| seo::fill(DEFAULT_TITLE, &vars)),
         description: template(&entry.seo_description, "seo_description"),
-        canonical: Some(
-            entry
-                .seo_canonical
-                .clone()
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(|| absolute(url)),
-        ),
+        canonical: Some(canonical.unwrap_or_else(|| absolute(&url))),
         noindex: entry.seo_noindex,
+    }
+}
+
+/// Titles without a Yoast template, such as `About | Acme`.
+const DEFAULT_TITLE: &str = "%%title%% %%page%% %%sep%% %%sitename%%";
+
+/// The template values every page has, with `title` naming the page.
+fn vars<'a>(site: &'a Site, title: &'a str) -> seo::Vars<'a> {
+    seo::Vars {
+        separator: seo::separator(site.seo.get("seo_separator").map(String::as_str).unwrap_or_default()),
+        title,
+        sitename: &site.name,
+        sitedesc: &site.tagline,
+        date: None,
+        term_title: None,
+        term_description: None,
+        page: None,
     }
 }
 
@@ -484,18 +514,232 @@ struct PostSummary {
     date: Option<String>,
 }
 
-/// The latest posts, on the front page or the posts page, with `head` naming the page.
-async fn posts_draft(site: &Site, head: Head) -> laravel::Result<Draft> {
-    let posts: Vec<PostSummary> = Entry::latest_posts(10)
-        .await?
+/// What an archive lists, shown above its posts, such as `Category: News`.
+#[derive(Serialize)]
+struct Archive {
+    label: &'static str,
+    name: String,
+    /// The term's description, as HTML.
+    description: Option<String>,
+}
+
+/// The pages of a list of posts, by URL: the first on `base`, such as
+/// `category/news`, and the rest on `base/page/2` and on, as WordPress pages them.
+/// `head` names each page, given which page it is of how many.
+fn listing(
+    site: &Site,
+    base: &str,
+    posts: &[&Listed],
+    archive: Option<&Archive>,
+    head: impl Fn(Option<(usize, usize)>) -> Head,
+) -> Vec<(String, Draft)> {
+    let chunks: Vec<&[&Listed]> = match posts.is_empty() {
+        true => vec![&[]],
+        false => posts.chunks(site.posts_per_page).collect(),
+    };
+    let of = chunks.len();
+    let url = |page: usize| match (page, base) {
+        (1, "") => "/".to_owned(),
+        (1, base) => site.path_url(base),
+        (page, "") => site.path_url(&format!("page/{page}")),
+        (page, base) => site.path_url(&format!("{base}/page/{page}")),
+    };
+    chunks
         .into_iter()
-        .map(|post| PostSummary {
-            url: site.url(post.id, post.path.as_deref().unwrap_or_default()),
-            date: post.date(),
-            title: post.title,
+        .enumerate()
+        .filter_map(|(index, chunk)| {
+            let page = index + 1;
+            let summaries: Vec<PostSummary> = chunk
+                .iter()
+                .map(|post| PostSummary {
+                    url: site.url(post.id, post.path.as_deref().unwrap_or_default()),
+                    date: post.published_at.map(|at| site.date(at)),
+                    title: post.title.clone(),
+                })
+                .collect();
+            let mut head = head(Some((page, of)));
+            head.canonical = head.canonical.or_else(|| Some(absolute(&url(page))));
+            if page > 1 {
+                // Later pages are their own pages, even where the first names another canonical.
+                head.canonical = Some(absolute(&url(page)));
+            }
+            let props = json!({
+                "head": head, "site": site, "posts": summaries, "archive": archive,
+                "newer": (page > 1).then(|| url(page - 1)),
+                "older": (page < of).then(|| url(page + 1)),
+            });
+            Some((url(page), Draft::new(200, "posts", props).ok()?))
         })
-        .collect();
-    Draft::new(200, "posts", json!({ "head": head, "site": site, "posts": posts }))
+        .collect()
+}
+
+#[derive(db::FromRow)]
+struct ArchiveTerm {
+    id: i64,
+    taxonomy: String,
+    name: String,
+    slug: String,
+    description: String,
+    parent_id: Option<i64>,
+}
+
+#[derive(db::FromRow)]
+struct Tagged {
+    entry_id: i64,
+    term_id: i64,
+}
+
+/// Every page that lists posts, except the first page of the front page or the
+/// posts page, which `home_draft` and `entry_draft` draw: their later pages, and
+/// each category, tag, year, month and day that has a post. Archives with no
+/// posts have no page, so they're not found, as in WordPress.
+async fn archives(site: &Site) -> laravel::Result<Vec<(String, Draft)>> {
+    let posts = Listed::all().await?;
+    let all: Vec<&Listed> = posts.iter().collect();
+    let mut drafts = Vec::new();
+
+    let posts_page = match site.posts_page_id {
+        Some(id) => Entry::published(id).await?.filter(|entry| entry.path.is_some()),
+        None => None,
+    };
+    if let Some(entry) = &posts_page {
+        let path = entry.path.clone().unwrap_or_default();
+        drafts.extend(
+            listing(site, &path, &all, None, |page| entry_head(site, entry, page))
+                .into_iter()
+                .skip(1),
+        );
+    } else if site.front_page_id.is_none() {
+        drafts.extend(
+            listing(site, "", &all, None, |page| home_head(site, page))
+                .into_iter()
+                .skip(1),
+        );
+    }
+
+    let terms: Vec<ArchiveTerm> = db::query!(
+        "SELECT id, taxonomy, name, slug, description, parent_id FROM terms
+         WHERE taxonomy IN ('category', 'post_tag') ORDER BY id"
+    )
+    .select_as()
+    .await?;
+    let tagged: Vec<Tagged> = db::query!("SELECT entry_id, term_id FROM entry_terms")
+        .select_as()
+        .await?;
+    let position: HashMap<i64, usize> = posts.iter().enumerate().map(|(i, post)| (post.id, i)).collect();
+    let parents: HashMap<i64, Option<i64>> = terms.iter().map(|t| (t.id, t.parent_id)).collect();
+    // A category lists its subcategories' posts too, as WordPress's does.
+    let mut listed_in: HashMap<i64, BTreeSet<usize>> = HashMap::new();
+    for row in &tagged {
+        let Some(&index) = position.get(&row.entry_id) else {
+            continue;
+        };
+        let mut term = Some(row.term_id);
+        let mut depth = 0;
+        while let Some(id) = term.filter(|_| depth < 20) {
+            if !parents.contains_key(&id) {
+                break;
+            }
+            listed_in.entry(id).or_default().insert(index);
+            let is_category = terms.iter().any(|t| t.id == id && t.taxonomy == "category");
+            term = parents[&id].filter(|_| is_category);
+            depth += 1;
+        }
+    }
+
+    for taxonomy in ["category", "post_tag"] {
+        let of_taxonomy: Vec<&ArchiveTerm> = terms.iter().filter(|t| t.taxonomy == taxonomy).collect();
+        let slugs: HashMap<i64, (&str, Option<i64>)> = of_taxonomy
+            .iter()
+            .map(|t| (t.id, (t.slug.as_str(), t.parent_id)))
+            .collect();
+        let (base, label) = match taxonomy {
+            "category" => (&site.category_base, "Category"),
+            _ => (&site.tag_base, "Tag"),
+        };
+        for term in of_taxonomy {
+            let Some(indexes) = listed_in.get(&term.id) else {
+                continue;
+            };
+            let listed: Vec<&Listed> = indexes.iter().map(|&i| &posts[i]).collect();
+            let description = blocks::plain_text(&term.description);
+            let archive = Archive {
+                label,
+                name: term.name.clone(),
+                description: Some(&term.description)
+                    .filter(|d| !d.trim().is_empty())
+                    .map(|d| format!("<p>{}</p>", ammonia::clean(d.trim()))),
+            };
+            let head = |page| {
+                let vars = seo::Vars {
+                    term_title: Some(&term.name),
+                    term_description: Some(&description),
+                    page,
+                    ..vars(site, &term.name)
+                };
+                archive_head(site, taxonomy, &vars)
+            };
+            drafts.extend(listing(
+                site,
+                &term_path(base, term.id, &slugs),
+                &listed,
+                Some(&archive),
+                head,
+            ));
+        }
+    }
+
+    // Years, months and days in the site's time zone, as WordPress dates posts.
+    let mut dates: BTreeMap<(String, &'static str), (String, Vec<&Listed>)> = BTreeMap::new();
+    for post in &posts {
+        let Some(at) = post.published_at else { continue };
+        let local = site.local(at);
+        for (format, label, name) in [
+            ("%Y", "Year", "%Y"),
+            ("%Y/%m", "Month", "%B %Y"),
+            ("%Y/%m/%d", "Day", "%B %-d, %Y"),
+        ] {
+            let path = format!("{}{}", site.date_base, local.strftime(format));
+            let entry = dates
+                .entry((path, label))
+                .or_insert_with(|| (local.strftime(name).to_string(), Vec::new()));
+            entry.1.push(post);
+        }
+    }
+    for ((path, label), (name, listed)) in dates {
+        let archive = Archive {
+            label,
+            name: name.clone(),
+            description: None,
+        };
+        let head = |page| {
+            let vars = seo::Vars {
+                date: Some(&name),
+                page,
+                ..vars(site, &name)
+            };
+            archive_head(site, "date", &vars)
+        };
+        drafts.extend(listing(site, &path, &listed, Some(&archive), head));
+    }
+    Ok(drafts)
+}
+
+/// An archive's head tags, from Yoast's template for its kind: `category`,
+/// `post_tag` or `date`.
+fn archive_head(site: &Site, kind: &str, vars: &seo::Vars<'_>) -> Head {
+    let template = |setting: &str| {
+        site.seo
+            .get(&format!("{setting}_{kind}"))
+            .map(|template| seo::fill(template, vars))
+            .filter(|filled| !filled.is_empty())
+    };
+    Head {
+        title: template("seo_title").unwrap_or_else(|| seo::fill(DEFAULT_TITLE, vars)),
+        description: template("seo_description"),
+        canonical: None,
+        noindex: false,
+    }
 }
 
 /// A URL path on the site's own host: the request's during a request, and

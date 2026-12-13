@@ -200,6 +200,75 @@ async fn yoast_title_templates_are_filled_with_the_sites_settings(app: Applicati
 }
 
 #[laravel::test]
+async fn archives_list_posts_as_wordpress_pages_them(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    for (key, value) in [
+        ("posts_per_page", "1"),
+        ("timezone_string", "Pacific/Auckland"),
+        ("permalink_structure", "/%year%/%postname%/"),
+    ] {
+        db::table("settings")
+            .upsert(
+                vec![values! { key: key, value: Value::from(value) }],
+                ["key"],
+                ["value"],
+            )
+            .await?;
+    }
+    for (id, taxonomy, slug, parent) in [
+        (1, "category", "news", None),
+        (2, "category", "local", Some(1)),
+        (3, "category", "empty", None),
+    ] {
+        db::table("terms")
+            .insert(values! { id: id, taxonomy: taxonomy, name: slug, slug: slug, description: "", parent_id: parent })
+            .await?;
+    }
+    // New Year's Eve in UTC is already New Year's Day in Auckland.
+    for (id, slug, at, term) in [
+        (20, "older", "2025-12-31T16:00:00Z", 2),
+        (21, "newer", "2026-03-01T00:00:00Z", 1),
+    ] {
+        let path = format!("2026/{slug}");
+        db::table("entries")
+            .insert(values! {
+                id: id, "type": "post", status: "publish", slug: slug, path: path.as_str(), title: slug,
+                content: "", excerpt: "", fields: json!({}), published_at: at.parse::<laravel::time::Timestamp>()?,
+            })
+            .await?;
+        db::table("entry_terms")
+            .insert(values! { entry_id: id, term_id: term })
+            .await?;
+    }
+    app.command("pages:render").await.assert_successful();
+
+    // A category lists its subcategories' posts, one page at a time.
+    app.get("/category/news/")
+        .await
+        .assert_ok()
+        .assert_see("/2026/newer/")
+        .assert_dont_see("/2026/older/");
+    app.get("/category/news/page/2/")
+        .await
+        .assert_ok()
+        .assert_see("<title>news - Page 2 of 2 - Acme Plumbing</title>")
+        .assert_see("/2026/older/");
+    app.get("/category/news/page/3/").await.assert_status(404);
+    app.get("/category/news/page/1/")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/category/news/");
+    app.get("/category/news/local/")
+        .await
+        .assert_ok()
+        .assert_see("/2026/older/");
+    app.get("/category/empty/").await.assert_status(404);
+    app.get("/2026/01/01/").await.assert_ok().assert_see("/2026/older/");
+    app.get("/2025/").await.assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 

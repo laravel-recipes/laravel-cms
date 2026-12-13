@@ -41,6 +41,11 @@ export interface PostsProps {
     head: Head;
     site: Site;
     posts: { title: string; url: string; date: string | null }[];
+    /** What an archive lists, such as `Category: News`. The front and posts pages have none. */
+    archive: { label: string; name: string; description: string | null } | null;
+    /** The URLs of the pages of newer and older posts. */
+    newer: string | null;
+    older: string | null;
 }
 
 export interface NotFoundProps {

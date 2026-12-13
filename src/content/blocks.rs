@@ -8,7 +8,7 @@ use laravel::time::{Dates, Timestamp};
 use regex::Regex;
 use serde::Serialize;
 
-use super::{MenuItem, Site};
+use super::{MenuItem, Site, term_path};
 
 /// How many recent posts Latest Posts can choose from, and comments Latest Comments.
 const RECENT_POSTS: i64 = 100;
@@ -187,14 +187,15 @@ impl BlockData {
             categories_of.entry(row.entry_id).or_default().push(row.term_id);
         }
         let url = |row: &EntryRow| site.url(row.id, row.path.as_deref().unwrap_or_default());
-        let slash = if site.trailing_slash { "/" } else { "" };
 
+        // WordPress groups posts by month in the site's time zone.
         let mut by_month: Vec<(String, String, usize)> = Vec::new();
         for at in months.iter().filter_map(|row| row.published_at) {
-            let key = at.format("/%Y/%m");
+            let local = site.local(at);
+            let key = local.strftime("%Y/%m").to_string();
             match by_month.last_mut() {
                 Some((last, _, count)) if *last == key => *count += 1,
-                _ => by_month.push((key, at.format("%B %Y"), 1)),
+                _ => by_month.push((key, local.strftime("%B %Y").to_string(), 1)),
             }
         }
 
@@ -206,22 +207,12 @@ impl BlockData {
                 .collect();
             of_taxonomy
                 .iter()
-                .map(|term| {
-                    // A child category's URL has its parents' slugs too, as WordPress's does.
-                    let mut path = vec![term.slug.as_str()];
-                    let mut parent = term.parent_id;
-                    while let Some((slug, next)) = parent.and_then(|id| slugs.get(&id)).filter(|_| path.len() < 20) {
-                        path.push(slug);
-                        parent = *next;
-                    }
-                    path.reverse();
-                    TermLink {
-                        id: term.id,
-                        name: term.name.clone(),
-                        url: format!("/{base}/{}{slash}", path.join("/")),
-                        parent: term.parent_id.filter(|id| slugs.contains_key(id)),
-                        count: term.count,
-                    }
+                .map(|term| TermLink {
+                    id: term.id,
+                    name: term.name.clone(),
+                    url: site.path_url(&term_path(base, term.id, &slugs)),
+                    parent: term.parent_id.filter(|id| slugs.contains_key(id)),
+                    count: term.count,
                 })
                 .collect()
         };
@@ -236,7 +227,7 @@ impl BlockData {
                     id: row.id,
                     title: row.title.clone(),
                     url: url(row),
-                    date: row.published_at.map(|at| at.format("%B %-d, %Y")),
+                    date: row.published_at.map(|at| site.date(at)),
                     datetime: row.published_at.map(iso8601),
                     excerpt: row.excerpt.clone(),
                     words: words(&plain_text(&row.content), EXCERPT_WORDS).0,
@@ -258,7 +249,7 @@ impl BlockData {
                 .into_iter()
                 .map(|(path, label, count)| MonthLink {
                     label,
-                    url: format!("{path}{slash}"),
+                    url: site.path_url(&format!("{}{path}", site.date_base)),
                     count,
                 })
                 .collect(),
@@ -272,7 +263,7 @@ impl BlockData {
                         author_url: c.author_url,
                         url: site.url(c.entry_id, c.entry_path.as_deref().unwrap_or_default()),
                         entry_title: c.entry_title,
-                        date: c.created_at.map(|at| at.format("%B %-d, %Y")),
+                        date: c.created_at.map(|at| site.date(at)),
                         datetime: c.created_at.map(iso8601),
                         excerpt: if trimmed { format!("{excerpt}&hellip;") } else { excerpt },
                     }
@@ -299,7 +290,7 @@ pub fn iso8601(at: Timestamp) -> String {
 }
 
 /// HTML content as escaped text, without block comments, shortcodes or tags.
-fn plain_text(html: &str) -> String {
+pub fn plain_text(html: &str) -> String {
     let comments = Regex::new(r"(?s)<!--.*?-->").unwrap();
     let shortcodes = Regex::new(r"\[/?[a-zA-Z][^\]]*\]").unwrap();
     let text = shortcodes

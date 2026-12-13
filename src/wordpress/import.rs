@@ -178,6 +178,12 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
         ("title-page", "seo_title_page"),
         ("metadesc-post", "seo_description_post"),
         ("metadesc-page", "seo_description_page"),
+        ("title-tax-category", "seo_title_category"),
+        ("title-tax-post_tag", "seo_title_post_tag"),
+        ("title-archive-wpseo", "seo_title_date"),
+        ("metadesc-tax-category", "seo_description_category"),
+        ("metadesc-tax-post_tag", "seo_description_post_tag"),
+        ("metadesc-archive-wpseo", "seo_description_date"),
     ] {
         if let Some(value) = titles.as_ref().and_then(|t| t.get(yoast)).and_then(Php::as_str) {
             rows.push(values! { key: key, value: Value::from(value) });

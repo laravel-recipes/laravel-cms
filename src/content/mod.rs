@@ -8,7 +8,8 @@ pub mod seo;
 use std::collections::HashMap;
 
 use laravel::db;
-use laravel::time::{Dates, Timestamp};
+use laravel::time::tz::{Offset, TimeZone};
+use laravel::time::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -73,20 +74,26 @@ impl Entry {
         .select_as()
         .await
     }
+}
 
-    pub async fn latest_posts(limit: i64) -> laravel::Result<Vec<Self>> {
+/// A published post in a list of posts, such as an archive.
+#[derive(db::FromRow)]
+pub struct Listed {
+    pub id: i64,
+    pub path: Option<String>,
+    pub title: String,
+    pub published_at: Option<Timestamp>,
+}
+
+impl Listed {
+    /// Every published post, newest first.
+    pub async fn all() -> laravel::Result<Vec<Self>> {
         db::query!(
-            "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, published_at
-             FROM entries WHERE type = 'post' AND status = 'publish' AND path IS NOT NULL
-             ORDER BY published_at DESC LIMIT {limit}"
+            "SELECT id, path, title, published_at FROM entries
+             WHERE type = 'post' AND status = 'publish' AND path IS NOT NULL ORDER BY published_at DESC, id DESC"
         )
         .select_as()
         .await
-    }
-
-    pub fn date(&self) -> Option<String> {
-        self.published_at.map(|at| at.format("%B %-d, %Y"))
     }
 }
 
@@ -164,6 +171,18 @@ pub struct Site {
     pub category_base: String,
     #[serde(skip)]
     pub tag_base: String,
+    /// Where date archives' URLs start: empty, or such as `date/` when the
+    /// permalink structure starts with the post ID.
+    #[serde(skip)]
+    pub date_base: String,
+    /// Whether the site has pretty permalinks. Archives need them.
+    #[serde(skip)]
+    pub pretty: bool,
+    #[serde(skip)]
+    pub posts_per_page: usize,
+    /// The site's time zone, in which WordPress shows and groups dates.
+    #[serde(skip)]
+    pub timezone: TimeZone,
     /// Yoast's settings, by name such as `seo_title_post`.
     #[serde(skip)]
     pub seo: HashMap<String, String>,
@@ -182,17 +201,31 @@ impl Site {
         let static_front = text("show_on_front") == "page";
         let home = text("home");
         let front_page_id = id("page_on_front").filter(|_| static_front);
+        let structure = text("permalink_structure");
+        // WordPress puts a structure's static start, such as `blog/`, before
+        // archive URLs too, and moves date archives under `date/` when the post ID
+        // is among its first three tags, where a year would read as an ID.
+        let front = structure[..structure.find('%').unwrap_or(0)].trim_start_matches('/');
+        let tags: Vec<&str> = structure.split('%').skip(1).step_by(2).take(3).collect();
+        let date_base = match tags.contains(&"post_id") {
+            true => format!("{front}date/"),
+            false => front.to_owned(),
+        };
 
         Ok(Self {
             name: text("blogname"),
             tagline: text("blogdescription"),
-            menu: menu(front_page_id, text("permalink_structure").ends_with('/')).await?,
+            menu: menu(front_page_id, structure.ends_with('/')).await?,
             front_page_id,
             posts_page_id: id("page_for_posts").filter(|_| static_front),
             uploads_url: format!("{}/wp-content/uploads", home.trim_end_matches('/')),
-            trailing_slash: text("permalink_structure").ends_with('/'),
-            category_base: base(&text("category_base"), "category"),
-            tag_base: base(&text("tag_base"), "tag"),
+            trailing_slash: structure.ends_with('/'),
+            category_base: base(&text("category_base"), front, "category"),
+            tag_base: base(&text("tag_base"), front, "tag"),
+            date_base,
+            pretty: !structure.is_empty() && !structure.contains('?'),
+            posts_per_page: text("posts_per_page").parse().ok().filter(|n| *n > 0).unwrap_or(10),
+            timezone: timezone(&text("timezone_string"), &text("gmt_offset")),
             seo: settings
                 .iter()
                 .filter(|(key, _)| key.starts_with("seo_"))
@@ -210,17 +243,59 @@ impl Site {
         format!("/{path}{slash}")
     }
 
+    /// The public URL of a path that isn't an entry's, such as an archive's `tag/news`.
+    pub fn path_url(&self, path: &str) -> String {
+        let slash = if self.trailing_slash { "/" } else { "" };
+        format!("/{path}{slash}")
+    }
+
     pub fn media_url(&self, file: &str) -> String {
         format!("{}/{file}", self.uploads_url)
     }
+
+    /// A moment in the site's time zone.
+    pub fn local(&self, at: Timestamp) -> ZonedDateTime {
+        at.to_zoned_datetime(self.timezone.clone())
+    }
+
+    /// A date as the site shows it, such as `December 10, 2026`.
+    pub fn date(&self, at: Timestamp) -> String {
+        self.local(at).strftime("%B %-d, %Y").to_string()
+    }
 }
 
-/// A taxonomy's URL base from WordPress's permalink settings, or its default.
-fn base(setting: &str, default: &str) -> String {
+/// A taxonomy's URL base from WordPress's permalink settings. The default base
+/// follows the structure's static start, and a custom one doesn't, as in WordPress.
+fn base(setting: &str, front: &str, default: &str) -> String {
     match setting.trim_matches('/') {
-        "" => default.to_owned(),
+        "" => format!("{front}{default}"),
         base => base.to_owned(),
     }
+}
+
+/// A term's URL path, such as `category/news/local`. A child category's has its
+/// parents' slugs too, as WordPress's does. `terms` holds each term's slug and parent.
+pub fn term_path(base: &str, id: i64, terms: &HashMap<i64, (&str, Option<i64>)>) -> String {
+    let mut path = Vec::new();
+    let mut next = Some(id);
+    while let Some((slug, parent)) = next.and_then(|id| terms.get(&id)).filter(|_| path.len() < 20) {
+        path.push(*slug);
+        next = *parent;
+    }
+    path.push(base);
+    path.reverse();
+    path.join("/")
+}
+
+/// WordPress's time zone: a named one, else its offset from UTC in hours.
+fn timezone(name: &str, offset: &str) -> TimeZone {
+    if let Ok(zone) = TimeZone::get(name) {
+        return zone;
+    }
+    let hours: f64 = offset.parse().unwrap_or(0.0);
+    Offset::from_seconds((hours * 3600.0).round() as i32)
+        .map(TimeZone::fixed)
+        .unwrap_or(TimeZone::UTC)
 }
 
 /// The menu in the theme's `primary` location, else the first menu.

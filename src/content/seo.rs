@@ -14,15 +14,28 @@ pub struct Vars<'a> {
     pub sitename: &'a str,
     pub sitedesc: &'a str,
     pub date: Option<&'a str>,
+    /// An archive's category or tag.
+    pub term_title: Option<&'a str>,
+    pub term_description: Option<&'a str>,
+    /// Which page of a list this is, and of how many.
+    pub page: Option<(usize, usize)>,
 }
 
 pub fn fill(template: &str, vars: &Vars<'_>) -> String {
+    // Yoast names the page only after the first, with a separator before it.
+    let page = match vars.page {
+        Some((page, of)) if page > 1 && of > 1 => format!("{} Page {page} of {of}", vars.separator),
+        _ => String::new(),
+    };
     let values: HashMap<&str, &str> = [
         ("sep", vars.separator),
         ("title", vars.title),
         ("sitename", vars.sitename),
         ("sitedesc", vars.sitedesc),
         ("date", vars.date.unwrap_or_default()),
+        ("term_title", vars.term_title.unwrap_or_default()),
+        ("term_description", vars.term_description.unwrap_or_default()),
+        ("page", page.as_str()),
     ]
     .into_iter()
     .collect();
@@ -75,6 +88,9 @@ mod tests {
             sitename: "Probe Site",
             sitedesc: "",
             date: None,
+            term_title: None,
+            term_description: None,
+            page: None,
         }
     }
 
@@ -96,6 +112,17 @@ mod tests {
                 &vars("|")
             ),
             "About | Probe Site"
+        );
+        let archive = |page| Vars {
+            term_title: Some("Uncategorized"),
+            page: Some((page, 2)),
+            ..vars("|")
+        };
+        let template = "%%term_title%% Archives %%page%% %%sep%% %%sitename%%";
+        assert_eq!(fill(template, &archive(1)), "Uncategorized Archives | Probe Site");
+        assert_eq!(
+            fill(template, &archive(2)),
+            "Uncategorized Archives | Page 2 of 2 | Probe Site"
         );
     }
 }
