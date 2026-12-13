@@ -5,7 +5,7 @@ import { Editor, getSchema } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { describe, expect, test } from 'vite-plus/test';
 import { toContent, toDocument } from './blocks';
-import { extensions, insertable } from './extensions';
+import { extensions, insertable, slashQuery } from './extensions';
 
 const schema = getSchema(extensions);
 const roundTrip = (content: string) => toContent(schema.nodeFromJSON(toDocument(content, schema)));
@@ -175,4 +175,30 @@ test('the inserter adds a block after the current one, or in place of an empty p
             '<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>One</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->',
     );
     editor.destroy();
+});
+
+test('the slash inserter opens only for a slash alone in a paragraph, and its block replaces the paragraph', () => {
+    const paragraph = (text: string) => `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->`;
+    const at = (content: string, offset = 0) => {
+        const editor = new Editor({ extensions, content: toDocument(content, schema) });
+        editor.commands.setTextSelection(editor.state.doc.content.size - 1 - offset);
+        return editor;
+    };
+    expect(slashQuery(at(paragraph('/hea')).state)?.query).toBe('hea');
+    expect(slashQuery(at(paragraph('/')).state)?.query).toBe('');
+    expect(slashQuery(at(paragraph('See /hea')).state)).toBeNull();
+    expect(slashQuery(at(paragraph('/hea ding')).state)).toBeNull();
+    expect(slashQuery(at(paragraph('/hea'), 1).state)).toBeNull();
+    expect(
+        slashQuery(at('<!-- wp:heading -->\n<h2 class="wp-block-heading">/hea</h2>\n<!-- /wp:heading -->').state),
+    ).toBeNull();
+
+    const editor = at(`${paragraph('Intro')}\n\n${paragraph('/quo')}`);
+    const slash = slashQuery(editor.state)!;
+    const quote = insertable.find((block) => block.title === 'Quote')!.content;
+    editor.chain().deleteRange(slash).insertBlock(quote).insertContent('Said').run();
+    expect(toContent(editor.state.doc)).toBe(
+        `${paragraph('Intro')}\n\n` +
+            '<!-- wp:quote -->\n<blockquote class="wp-block-quote"><!-- wp:paragraph -->\n<p>Said</p>\n<!-- /wp:paragraph --></blockquote>\n<!-- /wp:quote -->',
+    );
 });

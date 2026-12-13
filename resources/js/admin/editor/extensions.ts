@@ -5,6 +5,7 @@
  */
 
 import { Extension, type JSONContent, Mark, Node, mergeAttributes } from '@tiptap/core';
+import type { EditorState } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
@@ -137,6 +138,21 @@ export const insertable: { title: string; keywords: string[]; content: JSONConte
     { title: 'Separator', keywords: ['horizontal-line', 'hr', 'divider'], content: { type: 'horizontalRule' } },
     { title: 'Image', keywords: ['img', 'photo', 'picture'], content: { type: 'wpImage' } },
 ];
+
+/**
+ * What's typed after a slash in a top-level paragraph that holds nothing else,
+ * with the cursor at its end, and the paragraph's text to replace. WordPress's
+ * slash inserter opens there, searching for that text.
+ */
+export function slashQuery({ selection }: EditorState): { query: string; from: number; to: number } | null {
+    const { $from, empty } = selection;
+    const block = $from.parent;
+    if (!empty || $from.depth !== 1 || block.type.name !== 'paragraph' || $from.parentOffset !== block.content.size) {
+        return null;
+    }
+    const found = /^\s*\/(\S*)$/.exec(block.textContent);
+    return found ? { query: found[1], from: $from.start(), to: $from.end() } : null;
+}
 
 declare module '@tiptap/core' {
     interface Commands<ReturnType> {

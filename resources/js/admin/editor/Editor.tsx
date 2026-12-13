@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { toContent, toDocument } from './blocks';
-import { Image, Locked, extensions, insertable } from './extensions';
+import { Image, Locked, extensions, insertable, slashQuery } from './extensions';
 
 /**
  * The MIT block editor: edits paragraphs, headings, lists, quotes, separators,
@@ -29,6 +29,8 @@ export default function Editor({
     canUpload: boolean;
     onChange: (content: string) => void;
 }) {
+    // The slash menu's keys, while it's open: it sees them before the editor does.
+    const slashKeys = useRef<(event: KeyboardEvent) => boolean>(() => false);
     const editor = useEditor({
         extensions: [
             ...extensions.filter((e) => e !== Locked && e !== Image),
@@ -41,6 +43,7 @@ export default function Editor({
         },
         onUpdate: ({ editor }) => onChange(toContent(editor.state.doc)),
         editorProps: {
+            handleKeyDown: (_, event) => slashKeys.current(event),
             attributes: { class: 'editor-content min-h-[24rem] px-6 py-5 focus:outline-none', 'aria-label': 'Content' },
         },
     });
@@ -48,6 +51,7 @@ export default function Editor({
         <div className="rounded-sm border border-[#19140035] bg-white">
             {editor && <Toolbar editor={editor} canUpload={canUpload} />}
             <EditorContent editor={editor} />
+            {editor && <SlashInserter editor={editor} canUpload={canUpload} keys={slashKeys} />}
         </div>
     );
 }
@@ -144,12 +148,7 @@ function BlockInserter({ editor, canUpload }: { editor: TiptapEditor; canUpload:
     const [search, setSearch] = useState('');
     const [active, setActive] = useState(0);
     const panel = useRef<HTMLDivElement>(null);
-    const term = search.trim().toLowerCase();
-    const blocks = insertable.filter(
-        (block) =>
-            (canUpload || block.content.type !== 'wpImage') &&
-            [block.title, ...block.keywords].some((word) => word.toLowerCase().includes(term)),
-    );
+    const blocks = matching(search, canUpload);
 
     useEffect(() => {
         if (!open) return;
@@ -219,37 +218,130 @@ function BlockInserter({ editor, canUpload }: { editor: TiptapEditor; canUpload:
                         onKeyDown={keys}
                         placeholder="Search"
                         aria-label="Search for a block"
-                        aria-controls="block-inserter-results"
+                        aria-controls="block-inserter"
                         aria-activedescendant={blocks[active] ? `block-inserter-${blocks[active].title}` : undefined}
                         className="mb-2 block w-full rounded-sm border border-[#19140035] px-2 py-1 text-sm"
                     />
-                    {blocks.length ? (
-                        <ul
-                            id="block-inserter-results"
-                            role="listbox"
-                            aria-label="Blocks"
-                            className="max-h-72 overflow-y-auto"
-                        >
-                            {blocks.map((block, index) => (
-                                <li
-                                    key={block.title}
-                                    id={`block-inserter-${block.title}`}
-                                    role="option"
-                                    aria-selected={index === active}
-                                    onMouseEnter={() => setActive(index)}
-                                    onMouseDown={(event) => event.preventDefault()}
-                                    onClick={() => insert(index)}
-                                    className={`cursor-pointer rounded-sm px-2 py-1.5 text-sm ${index === active ? 'bg-[#1b1b18] text-white' : 'text-[#1b1b18]'}`}
-                                >
-                                    {block.title}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : (
-                        <p className="px-2 py-1.5 text-sm text-[#706f6c]">No results found.</p>
-                    )}
+                    <BlockOptions
+                        id="block-inserter"
+                        blocks={blocks}
+                        active={active}
+                        onActive={setActive}
+                        onChoose={insert}
+                    />
                 </div>
             )}
+        </div>
+    );
+}
+
+/** The blocks whose title or one of whose keywords contains `search`, as WordPress's inserter searches. */
+function matching(search: string, canUpload: boolean) {
+    const term = search.trim().toLowerCase();
+    return insertable.filter(
+        (block) =>
+            (canUpload || block.content.type !== 'wpImage') &&
+            [block.title, ...block.keywords].some((word) => word.toLowerCase().includes(term)),
+    );
+}
+
+function BlockOptions({
+    id,
+    blocks,
+    active,
+    onActive,
+    onChoose,
+}: {
+    id: string;
+    blocks: typeof insertable;
+    active: number;
+    onActive: (index: number) => void;
+    onChoose: (index: number) => void;
+}) {
+    if (!blocks.length) {
+        return <p className="px-2 py-1.5 text-sm text-[#706f6c]">No results found.</p>;
+    }
+    return (
+        <ul id={id} role="listbox" aria-label="Blocks" className="max-h-72 overflow-y-auto">
+            {blocks.map((block, index) => (
+                <li
+                    key={block.title}
+                    id={`${id}-${block.title}`}
+                    role="option"
+                    aria-selected={index === active}
+                    onMouseEnter={() => onActive(index)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => onChoose(index)}
+                    className={`cursor-pointer rounded-sm px-2 py-1.5 text-sm ${index === active ? 'bg-[#1b1b18] text-white' : 'text-[#1b1b18]'}`}
+                >
+                    {block.title}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+/**
+ * WordPress's slash inserter: typing `/` in an empty paragraph lists the blocks
+ * matching what follows it, at the cursor. Arrow keys move, Enter or Tab puts the
+ * block in place of the paragraph, and Escape closes it, leaving the text.
+ */
+function SlashInserter({
+    editor,
+    canUpload,
+    keys,
+}: {
+    editor: TiptapEditor;
+    canUpload: boolean;
+    keys: React.MutableRefObject<(event: KeyboardEvent) => boolean>;
+}) {
+    const slash = useEditorState({ editor, selector: ({ editor }) => slashQuery(editor.state) });
+    const [active, setActive] = useState(0);
+    // The paragraph whose menu Escape closed, which stays closed until the slash goes.
+    const [dismissed, setDismissed] = useState<number | null>(null);
+    const query = slash?.query ?? null;
+    useEffect(() => setActive(0), [query]);
+    useEffect(() => {
+        if (!slash) setDismissed(null);
+    }, [slash]);
+
+    const open = slash !== null && slash.from !== dismissed;
+    const blocks = open ? matching(slash.query, canUpload) : [];
+    const insert = (index: number) => {
+        const block = blocks[index];
+        if (!slash || !block) return;
+        editor.chain().focus().deleteRange(slash).insertBlock(block.content).scrollIntoView().run();
+    };
+
+    keys.current = (event) => {
+        if (!open || !slash) return false;
+        if (event.key === 'Escape') {
+            setDismissed(slash.from);
+            return true;
+        }
+        if (!blocks.length) return false;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            setActive((index) => (index + step + blocks.length) % blocks.length);
+            return true;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+            insert(active);
+            return true;
+        }
+        return false;
+    };
+
+    if (!open || !slash) return null;
+    const at = editor.view.coordsAtPos(slash.to);
+    return (
+        <div
+            role="dialog"
+            aria-label="Blocks matching the slash command"
+            style={{ position: 'fixed', top: at.bottom + 4, left: at.left }}
+            className="z-20 w-64 rounded-sm border border-[#19140035] bg-white p-2 shadow-lg"
+        >
+            <BlockOptions id="slash-inserter" blocks={blocks} active={active} onActive={setActive} onChoose={insert} />
         </div>
     );
 }
