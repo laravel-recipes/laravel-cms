@@ -115,14 +115,16 @@ export function save(node: Node): string {
             return comment('core/paragraph', attrs, `${opening(wp, 'p', '<p>')}${inline(node)}</p>`);
         case 'heading': {
             const level = node.attrs.level as number;
-            if (level === 2) {
-                delete attrs.level;
-            } else {
-                attrs.level = level;
-            }
             const tag = `h${level}`;
             const html = `${opening(wp, tag, `<${tag} class="wp-block-heading">`)}${inline(node)}</${tag}>`;
-            return comment('core/heading', attrs, html);
+            // A level it didn't have goes first, where WordPress writes it, before supports such as colors.
+            const fresh = !('level' in attrs);
+            delete attrs.level;
+            return comment(
+                'core/heading',
+                level === 2 ? attrs : fresh ? { level, ...attrs } : { ...wp?.attrs, level },
+                html,
+            );
         }
         case 'bulletList':
         case 'orderedList': {
@@ -351,9 +353,119 @@ function tagOf(html: string): string | undefined {
     return /^<[a-z][a-z0-9]*\b[^>]*>/i.exec(html)?.[0];
 }
 
-/** The wrapper's opening tag as it was read, unless the block has become another tag. */
+/**
+ * The wrapper's opening tag as it was read, unless the block has become another
+ * tag. A heading that changed level keeps its classes and style.
+ */
 function opening(wp: Wp | null, tag: string, fallback: string): string {
+    if (wp?.open && /^h[1-6]$/.test(tag) && /^<h[1-6][\s>]/.test(wp.open)) {
+        return wp.open.replace(/^<h[1-6]/, `<${tag}`);
+    }
     return wp?.open && new RegExp(`^<${tag}[\\s>/]`).test(wp.open) ? wp.open : fallback;
+}
+
+/** A block's text and background color: a palette slug, or a custom value. */
+export interface BlockColors {
+    textSlug: string | null;
+    text: string | null;
+    backgroundSlug: string | null;
+    background: string | null;
+}
+
+type Style = Record<string, unknown> & { color?: Record<string, unknown> };
+
+/** The colors a block's attributes set, as WordPress's color support stores them. */
+export function blockColors(wp: Wp | null): BlockColors {
+    const attrs = wp?.attrs ?? {};
+    const custom = (attrs.style as Style | undefined)?.color ?? {};
+    const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+    return {
+        textSlug: text(attrs.textColor),
+        text: text(custom.text),
+        backgroundSlug: text(attrs.backgroundColor),
+        background: text(custom.background),
+    };
+}
+
+/** Attributes WordPress writes after `backgroundColor` and `textColor`. */
+const AFTER_COLORS = ['gradient', 'className', 'style', 'fontSize', 'fontFamily', 'borderColor', 'layout'];
+
+/**
+ * A paragraph's or heading's `wp` with its colors set as WordPress's color support
+ * writes them: `backgroundColor` and `textColor` for palette colors, `style.color`
+ * for custom ones, and on the wrapper the palette classes, `has-text-color`,
+ * `has-background` and the custom colors' style. What it doesn't set stays where
+ * it was, so clearing colors gives back a block as it was before it had any.
+ */
+export function withBlockColors(wp: Wp, colors: BlockColors): Wp {
+    const old = blockColors(wp);
+    const text = colors.textSlug ? null : colors.text;
+    const background = colors.backgroundSlug ? null : colors.background;
+
+    // The comment's attributes.
+    const rest = Object.entries(wp.attrs).filter(([key]) => key !== 'textColor' && key !== 'backgroundColor');
+    const named: [string, unknown][] = [];
+    if (colors.backgroundSlug) named.push(['backgroundColor', colors.backgroundSlug]);
+    if (colors.textSlug) named.push(['textColor', colors.textSlug]);
+    const at = rest.findIndex(([key]) => AFTER_COLORS.includes(key));
+    rest.splice(at < 0 ? rest.length : at, 0, ...named);
+    const attrs: Attributes = Object.fromEntries(rest);
+    const style: Style = { ...(attrs.style as Style | undefined) };
+    const custom: Record<string, unknown> = { ...style.color };
+    delete custom.text;
+    delete custom.background;
+    const color = { ...(background ? { background } : {}), ...(text ? { text } : {}), ...custom };
+    const entries = Object.entries(style).filter(([key]) => key !== 'color');
+    if (Object.keys(color).length) {
+        const index = Object.keys(style).indexOf('color');
+        entries.splice(index < 0 ? 0 : index, 0, ['color', color]);
+    }
+    if (entries.length) attrs.style = Object.fromEntries(entries);
+    else delete attrs.style;
+
+    // The wrapper's classes and style, new ones where the old ones were.
+    const open = wp.open ?? '';
+    const gradient = Boolean(attrs.gradient || (color as Record<string, unknown>).gradient);
+    const stale = new Set(['has-text-color', ...(gradient ? [] : ['has-background'])]);
+    if (old.textSlug) stale.add(`has-${old.textSlug}-color`);
+    if (old.backgroundSlug) stale.add(`has-${old.backgroundSlug}-background-color`);
+    const classes = (/\sclass="([^"]*)"/.exec(open)?.[1] ?? '').split(/\s+/).filter(Boolean);
+    const fresh = [
+        colors.textSlug && `has-${colors.textSlug}-color`,
+        colors.backgroundSlug && `has-${colors.backgroundSlug}-background-color`,
+        (colors.textSlug || text) && 'has-text-color',
+        // A gradient keeps its own `has-background`.
+        (colors.backgroundSlug || background) && !gradient && 'has-background',
+    ].filter((c): c is string => Boolean(c));
+    const kept = classes.filter((c) => !stale.has(c));
+    const first = classes.findIndex((c) => stale.has(c));
+    const insertAt =
+        first >= 0
+            ? classes.slice(0, first).filter((c) => !stale.has(c)).length
+            : kept.includes('has-link-color')
+              ? kept.indexOf('has-link-color')
+              : kept.length;
+    kept.splice(insertAt, 0, ...fresh);
+
+    const declarations = (/\sstyle="([^"]*)"/.exec(open)?.[1] ?? '').split(';').filter((d) => d.trim());
+    const property = (d: string) => d.split(':')[0].trim();
+    const isColor = (d: string) => ['color', 'background-color'].includes(property(d));
+    const firstStyle = declarations.findIndex(isColor);
+    const styles = declarations.filter((d) => !isColor(d));
+    const added = [text && `color:${text}`, background && `background-color:${background}`].filter((d): d is string =>
+        Boolean(d),
+    );
+    styles.splice(firstStyle < 0 ? styles.length : firstStyle, 0, ...added);
+
+    // Each attribute stays where it was in the tag; a new class goes first and a new style last.
+    const set = (tag: string, name: string, value: string | null, first: boolean) => {
+        const attribute = value === null ? '' : ` ${name}="${quote(value)}"`;
+        const found = new RegExp(`\\s${name}="[^"]*"`);
+        if (found.test(tag)) return tag.replace(found, attribute);
+        return first ? tag.replace(/^<[a-z][a-z0-9]*/i, (t) => t + attribute) : tag.replace(/>$/, `${attribute}>`);
+    };
+    const withClass = set(open, 'class', kept.length ? kept.join(' ') : null, true);
+    return { ...wp, attrs, open: set(withClass, 'style', styles.length ? styles.join(';') : null, false) };
 }
 
 function inline(node: Node): string {

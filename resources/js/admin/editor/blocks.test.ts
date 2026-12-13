@@ -316,3 +316,45 @@ test('undo takes back edits but never the content the editor opened with', () =>
     expect(editor.getText()).toBe('Hello there');
     editor.destroy();
 });
+
+test("block colors are written as WordPress's color support writes them, and clearing them restores the block", () => {
+    const at = (content: string) => {
+        const editor = new Editor({ extensions });
+        load(editor, content);
+        editor.commands.setTextSelection(2);
+        return editor;
+    };
+    const none = { textSlug: null, text: null, backgroundSlug: null, background: null };
+    const heading = '<!-- wp:heading -->\n<h2 class="wp-block-heading">Text</h2>\n<!-- /wp:heading -->';
+
+    // Gutenberg's own output for a palette and a custom text color.
+    let editor = at(heading);
+    editor.commands.setBlockColors({ ...none, textSlug: 'accent' });
+    expect(toContent(editor.state.doc)).toBe(serialized('core__heading__h2-color'));
+    editor = at(heading);
+    editor.commands.setBlockColors({ ...none, text: '#268ebb' });
+    expect(toContent(editor.state.doc)).toBe(serialized('core__heading__deprecated-3'));
+
+    // A paragraph's own class and attributes stay where they were, around a palette text color and a
+    // custom background, and clearing both gives back the paragraph exactly.
+    const paragraph =
+        '<!-- wp:paragraph {"className":"intro","style":{"typography":{"fontStyle":"italic"}}} -->\n' +
+        '<p class="intro" style="font-style:italic">Hi</p>\n<!-- /wp:paragraph -->';
+    editor = at(paragraph);
+    editor.commands.setBlockColors({ ...none, textSlug: 'accent', background: '#fcb900' });
+    expect(toContent(editor.state.doc)).toBe(
+        '<!-- wp:paragraph {"textColor":"accent","className":"intro","style":{"color":{"background":"#fcb900"},"typography":{"fontStyle":"italic"}}} -->\n' +
+            '<p class="intro has-accent-color has-text-color has-background" style="font-style:italic;background-color:#fcb900">Hi</p>\n<!-- /wp:paragraph -->',
+    );
+    editor.commands.setBlockColors(none);
+    expect(toContent(editor.state.doc)).toBe(paragraph);
+
+    // Another palette color takes the old one's place, and the color follows the heading to another level.
+    editor = at(serialized('core__heading__deprecated-4'));
+    editor.commands.setBlockColors({ ...none, textSlug: 'base' });
+    editor.commands.toggleHeading({ level: 3 });
+    expect(toContent(editor.state.doc)).toBe(
+        '<!-- wp:heading {"level":3,"textColor":"base","style":{"typography":{"textAlign":"center"}}} -->\n' +
+            '<h3 class="wp-block-heading has-text-align-center has-base-color has-text-color">Text</h3>\n<!-- /wp:heading -->',
+    );
+});

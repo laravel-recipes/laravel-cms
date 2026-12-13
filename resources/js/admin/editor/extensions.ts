@@ -8,6 +8,7 @@ import { Extension, type JSONContent, Mark, Node, mergeAttributes } from '@tipta
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { type EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
+import { type BlockColors, type Wp as WpBlock, withBlockColors } from './blocks';
 
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
 const Wp = Extension.create({
@@ -27,7 +28,21 @@ const Wp = Extension.create({
                     'wpImage',
                     'wpLocked',
                 ],
-                attributes: { wp: { default: null, keepOnSplit: false, rendered: false } },
+                attributes: {
+                    wp: {
+                        default: null,
+                        keepOnSplit: false,
+                        parseHTML: () => null,
+                        // Paragraphs and headings show their wrapper's classes and style, such as their colors.
+                        renderHTML: ({ wp }) => {
+                            const block = wp as WpBlock | null;
+                            if (!block?.open || !['core/paragraph', 'core/heading'].includes(block.name)) return {};
+                            const value = (name: string) =>
+                                new RegExp(`\\s${name}="([^"]*)"`).exec(block.open ?? '')?.[1] ?? null;
+                            return { class: value('class'), style: value('style') };
+                        },
+                    },
+                },
             },
         ];
     },
@@ -164,6 +179,8 @@ declare module '@tiptap/core' {
             moveBlockTo: (from: number, to: number) => ReturnType;
             /** Removes the current block. */
             deleteBlock: () => ReturnType;
+            /** Sets the current top-level paragraph's or heading's text and background color. */
+            setBlockColors: (colors: BlockColors) => ReturnType;
         };
     }
 }
@@ -247,6 +264,24 @@ const Inserter = Extension.create({
                                 ? NodeSelection.create(tr.doc, pos)
                                 : TextSelection.near(tr.doc.resolve(pos + selection.from - at.pos)),
                         ).scrollIntoView();
+                    }
+                    return true;
+                },
+            setBlockColors:
+                (colors) =>
+                ({ state, tr, dispatch }) => {
+                    const at = currentBlock(state);
+                    const node = at ? state.doc.child(at.index) : null;
+                    if (!at || !node || !['paragraph', 'heading'].includes(node.type.name)) return false;
+                    if (dispatch) {
+                        const level = node.attrs.level as number;
+                        // A new block's wrapper, as WordPress writes it.
+                        const wp = (node.attrs.wp as WpBlock | null) ?? {
+                            name: node.type.name === 'paragraph' ? 'core/paragraph' : 'core/heading',
+                            attrs: {},
+                            open: node.type.name === 'paragraph' ? '<p>' : `<h${level} class="wp-block-heading">`,
+                        };
+                        tr.setNodeMarkup(at.pos, undefined, { ...node.attrs, wp: withBlockColors(wp, colors) });
                     }
                     return true;
                 },

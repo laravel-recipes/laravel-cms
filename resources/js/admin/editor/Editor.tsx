@@ -11,7 +11,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { type PaletteColor, paletteCss } from '../../site/palette';
-import { load, toContent } from './blocks';
+import { type BlockColors, type Wp, blockColors, load, toContent } from './blocks';
 import { Image, Locked, colorMark, colorsOf, currentBlock, extensions, insertable, slashQuery } from './extensions';
 
 /**
@@ -58,7 +58,7 @@ export default function Editor({
             {editor && <Toolbar editor={editor} canUpload={canUpload} palette={palette} />}
             <div className="relative">
                 <EditorContent editor={editor} />
-                {editor && <BlockToolbar editor={editor} />}
+                {editor && <BlockToolbar editor={editor} palette={palette} />}
             </div>
             {editor && <SlashInserter editor={editor} canUpload={canUpload} keys={slashKeys} />}
         </div>
@@ -167,7 +167,7 @@ function ToolbarButton({
  * floating above the block while the editor has focus. It acts on the whole
  * top-level block, so it works in an image's caption and on a selected locked block.
  */
-function BlockToolbar({ editor }: { editor: TiptapEditor }) {
+function BlockToolbar({ editor, palette }: { editor: TiptapEditor; palette: PaletteColor[] }) {
     const state = useEditorState({
         editor,
         selector: ({ editor }) => {
@@ -198,6 +198,11 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
                 up: editor.can().moveBlock(-1),
                 down: editor.can().moveBlock(1),
                 remove: editor.can().deleteBlock(),
+                // Paragraphs and headings take a text and background color, as in WordPress.
+                colors:
+                    node && ['paragraph', 'heading'].includes(node.type.name)
+                        ? blockColors(node.attrs.wp as Wp | null)
+                        : null,
             };
         },
     });
@@ -348,6 +353,12 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
                         {divider}
                     </>
                 )}
+                {state.colors && (
+                    <>
+                        <BlockColorPicker editor={editor} palette={palette} current={state.colors} />
+                        {divider}
+                    </>
+                )}
                 <span
                     draggable
                     role="button"
@@ -411,6 +422,123 @@ function gapAt(editor: TiptapEditor, area: HTMLElement, y: number) {
     const [above, below] = [rects[index - 1], rects[index]];
     const at = above && below ? (above.bottom + below.top) / 2 : below ? below.top - 4 : (above?.bottom ?? 0) + 4;
     return { index, line: at - area.getBoundingClientRect().top };
+}
+
+/**
+ * WordPress's block color panel: the current paragraph's or heading's text and
+ * background, from the site's palette or a custom value.
+ */
+function BlockColorPicker({
+    editor,
+    palette,
+    current,
+}: {
+    editor: TiptapEditor;
+    palette: PaletteColor[];
+    current: BlockColors;
+}) {
+    const [open, setOpen] = useState(false);
+    const panel = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!open) return;
+        const outside = (event: MouseEvent) => {
+            if (!panel.current?.contains(event.target as globalThis.Node)) setOpen(false);
+        };
+        document.addEventListener('mousedown', outside);
+        return () => document.removeEventListener('mousedown', outside);
+    }, [open]);
+
+    const apply = (colors: BlockColors) => editor.chain().setBlockColors(colors).run();
+    const offered = palette.filter((color) => !color.hidden);
+    const colored = Boolean(current.textSlug || current.text || current.backgroundSlug || current.background);
+    const swatch = (value: string | null) => (value && /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000');
+    const field = 'flex items-center justify-between gap-3 py-1 text-xs text-[#706f6c]';
+    const row = (label: string, chosen: string | null, pick: (slug: string) => void) =>
+        offered.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label={`${label}s`}>
+                {offered.map((color) => (
+                    <button
+                        key={color.slug}
+                        type="button"
+                        title={color.name}
+                        aria-label={`${label}: ${color.name}`}
+                        aria-pressed={chosen === color.slug}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => pick(color.slug)}
+                        style={{ background: color.color }}
+                        className={`h-6 w-6 rounded-full border border-[#19140035] ${chosen === color.slug ? 'ring-2 ring-[#1b1b18] ring-offset-1' : ''}`}
+                    />
+                ))}
+            </div>
+        );
+
+    return (
+        <div ref={panel} className="relative">
+            <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setOpen(!open)}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-label="Block color"
+                className={`rounded-sm px-2 py-1 text-xs ${colored || open ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'}`}
+            >
+                Color
+            </button>
+            {open && (
+                <div
+                    role="dialog"
+                    aria-label="Block color"
+                    className="absolute top-full left-0 z-30 mt-1 w-64 rounded-sm border border-[#19140035] bg-white p-3 shadow-lg"
+                >
+                    <p className="text-sm">Text</p>
+                    {row('Block text color', current.textSlug, (slug) =>
+                        apply({ ...current, textSlug: slug, text: null }),
+                    )}
+                    <label className={field}>
+                        Custom
+                        <input
+                            type="color"
+                            aria-label="Custom block text color"
+                            value={swatch(current.text)}
+                            onChange={(event) => apply({ ...current, textSlug: null, text: event.target.value })}
+                        />
+                    </label>
+                    <p className="mt-2 border-t border-[#19140035] pt-2 text-sm">Background</p>
+                    {row('Block background color', current.backgroundSlug, (slug) =>
+                        apply({ ...current, backgroundSlug: slug, background: null }),
+                    )}
+                    <label className={field}>
+                        Custom
+                        <input
+                            type="color"
+                            aria-label="Custom block background color"
+                            value={swatch(current.background)}
+                            onChange={(event) =>
+                                apply({ ...current, backgroundSlug: null, background: event.target.value })
+                            }
+                        />
+                    </label>
+                    <div className="mt-2 flex gap-3 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => apply({ ...current, textSlug: null, text: null })}
+                            className="underline"
+                        >
+                            Clear text
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => apply({ ...current, backgroundSlug: null, background: null })}
+                            className="underline"
+                        >
+                            Clear background
+                        </button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
 }
 
 /**
