@@ -13,6 +13,8 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::config::services::WordPress;
+
 #[derive(db::FromRow, Serialize)]
 pub struct Entry {
     pub id: i64,
@@ -250,7 +252,7 @@ impl Site {
             menu: menu(front_page_id, structure.ends_with('/')).await?,
             front_page_id,
             posts_page_id: id("page_for_posts").filter(|_| static_front),
-            uploads_url: format!("{}/wp-content/uploads", home.trim_end_matches('/')),
+            uploads_url: uploads_url(&home).await?,
             trailing_slash: structure.ends_with('/'),
             category_base: base(&text("category_base"), front, "category"),
             tag_base: base(&text("tag_base"), front, "tag"),
@@ -368,6 +370,19 @@ impl CommentRules {
 
 /// A taxonomy's URL base from WordPress's permalink settings. The default base
 /// follows the structure's static start, and a custom one doesn't, as in WordPress.
+/// Where media files are served from. While WordPress is imported it still holds
+/// the files, so they stay on its uploads URL; after cutover they're on the media
+/// disk, which on Laravel Cloud is a public bucket.
+async fn uploads_url(home: &str) -> laravel::Result<String> {
+    if laravel::config().section::<WordPress>().is_source() {
+        return Ok(format!("{}/wp-content/uploads", home.trim_end_matches('/')));
+    }
+    let url = laravel::storage::disk(crate::http::handlers::media::DISK)?
+        .url("_")
+        .await?;
+    Ok(url.trim_end_matches("/_").to_owned())
+}
+
 fn base(setting: &str, front: &str, default: &str) -> String {
     match setting.trim_matches('/') {
         "" => format!("{front}{default}"),

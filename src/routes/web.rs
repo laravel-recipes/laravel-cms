@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin, admin_entries, auth, comments};
+use crate::http::handlers::{admin, admin_entries, auth, comments, media};
 
 /// The admin. These routes run in the `web` group, so they set session cookies and
 /// the edge cache passes them through.
@@ -24,6 +24,11 @@ pub fn routes(route: &mut Router) {
             route.get("/comments", comments::index);
             route.post("/comments/{comment}", comments::update);
             route.delete("/comments/{comment}", comments::destroy);
+            route.get("/media", media::index);
+            route.get("/media/library", media::library);
+            route.post("/media", media::store);
+            route.put("/media/{media}", media::update);
+            route.delete("/media/{media}", media::destroy);
         });
     });
 }

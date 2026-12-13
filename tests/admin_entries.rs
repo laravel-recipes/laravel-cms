@@ -1,6 +1,8 @@
 use app::models::User;
 use laravel::db::{self, values};
+use laravel::http::client::Attachment;
 use laravel::model::create;
+use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
@@ -255,5 +257,126 @@ async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> larave
         .acting_as(&editor)
         .await
         .assert_invalid(&["seo_canonical"]);
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct Stored {
+    id: i64,
+    file: String,
+    mime_type: String,
+    width: Option<i64>,
+    height: Option<i64>,
+    entry_id: Option<i64>,
+}
+
+#[laravel::test]
+async fn editors_upload_media_and_set_featured_images(app: Application) -> laravel::Result<()> {
+    let disk = storage::fake("public")?;
+    let editor = person("ed", "editor").await?;
+    let contributor = person("cy", "contributor").await?;
+    seed(&editor).await?;
+
+    // Two uploads with the same name from post 20's edit screen.
+    for _ in 0..2 {
+        app.post("/admin/media")
+            .attach("file", Attachment::fake_image("Boiler Room.png", 640, 480))
+            .form([("entry_id", "20")])
+            .acting_as(&editor)
+            .await
+            .assert_redirect();
+    }
+    let stored: Vec<Stored> = db::query!("SELECT id, file, mime_type, width, height, entry_id FROM media ORDER BY id")
+        .select_as()
+        .await?;
+    assert_eq!(stored.len(), 2);
+    let folder = Timestamp::now().strftime("%Y/%m").to_string();
+    assert_eq!(stored[0].file, format!("{folder}/boiler-room.png"));
+    assert_eq!(stored[1].file, format!("{folder}/boiler-room-1.png"));
+    assert_eq!(
+        (
+            stored[0].mime_type.as_str(),
+            stored[0].width,
+            stored[0].height,
+            stored[0].entry_id
+        ),
+        ("image/png", Some(640), Some(480), Some(20))
+    );
+    disk.assert_exists(&stored[1].file).await;
+
+    // Only real images, video, audio and PDFs, and not from contributors.
+    app.post("/admin/media")
+        .attach("file", Attachment::from_data("<svg onload=alert(1)></svg>", "logo.svg"))
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["file"]);
+    app.post("/admin/media")
+        .attach("file", Attachment::fake_image("mine.png", 10, 10))
+        .acting_as(&contributor)
+        .await
+        .assert_forbidden();
+
+    // The featured image shows on the post, with its alternative text.
+    let image = stored[0].id.to_string();
+    app.put("/admin/entries/20")
+        .form([
+            ("title", "Hello"),
+            ("content", CONTENT),
+            ("status", "publish"),
+            ("featured_media_id", &image),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    app.put(format!("/admin/media/{image}"))
+        .form([("title", "Boiler"), ("alt", "The boiler room")])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    let page = app.get("/hello/").await.assert_ok().text();
+    assert!(page.contains(r#"/boiler-room.png" alt="The boiler room"/>"#), "{page}");
+    app.get("/admin/entries/20/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .equals("entry.featured.id", json!(stored[0].id));
+
+    // Deleting it removes the file and takes it off the post.
+    app.delete(format!("/admin/media/{image}"))
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    disk.assert_missing(&stored[0].file).await;
+    let featured: Option<Option<i64>> = db::query!("SELECT featured_media_id FROM entries WHERE id = 20")
+        .scalar()
+        .await?;
+    assert_eq!(featured, Some(None));
+    app.get("/hello/").await.assert_ok().assert_dont_see("boiler-room.png");
+
+    // A featured image must be an image in the library.
+    app.put("/admin/entries/20")
+        .form([
+            ("title", "Hello"),
+            ("content", CONTENT),
+            ("status", "publish"),
+            ("featured_media_id", "999"),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["featured_media_id"]);
+    Ok(())
+}
+
+#[laravel::test(app = importing)]
+async fn uploads_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
+    storage::fake("public")?;
+    let editor = person("ed", "editor").await?;
+    app.post("/admin/media")
+        .attach("file", Attachment::fake_image("early.png", 10, 10))
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["file"]);
+    let count: Option<i64> = db::query!("SELECT COUNT(*) FROM media").scalar().await?;
+    assert_eq!(count, Some(0));
     Ok(())
 }

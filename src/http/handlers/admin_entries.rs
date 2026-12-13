@@ -11,7 +11,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::config::services::WordPress;
-use crate::content::{Site, pages};
+use crate::content::{Media, Site, pages};
 use crate::models::User;
 
 /// The statuses an entry can have, with the labels WordPress gives them.
@@ -119,6 +119,7 @@ struct Editing {
     status: String,
     path: Option<String>,
     author_id: Option<i64>,
+    featured_media_id: Option<i64>,
     seo_title: Option<String>,
     seo_description: Option<String>,
     seo_canonical: Option<String>,
@@ -163,6 +164,15 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let of = |taxonomy: &'static str| chosen.iter().filter(move |t| t.taxonomy == taxonomy);
     // The site's Yoast templates, which an entry without its own uses.
     let default = |setting: &str| site.seo.get(&format!("{setting}_{}", entry.kind)).cloned();
+    let featured: Option<Media> = match entry.featured_media_id {
+        Some(media) => {
+            db::query!("SELECT id, file, alt, width, height FROM media WHERE id = {media}")
+                .select_one_as()
+                .await?
+        }
+        None => None,
+    };
+    let featured = featured.map(|m| serde_json::json!({ "id": m.id, "url": site.media_url(&m.file), "alt": m.alt }));
     Ok(inertia::render(
         "admin/Edit",
         props! {
@@ -172,6 +182,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
                 "updated": entry.updated_at.map(|at| format!("{} at {}", site.date(at), site.local(at).strftime("%-I:%M %P"))),
                 "categories": of("category").map(|t| t.id).collect::<Vec<_>>(),
                 "tags": of("post_tag").map(|t| t.name.clone()).collect::<Vec<_>>(),
+                "featured": featured,
                 "seo_title": entry.seo_title, "seo_description": entry.seo_description,
                 "seo_canonical": entry.seo_canonical, "seo_noindex": entry.seo_noindex,
             }),
@@ -181,6 +192,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             }),
             "statuses" => labels(&statuses),
             "locked" => locked(),
+            "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
         },
     ))
 }
@@ -210,6 +222,8 @@ pub struct EntryForm {
     seo_canonical: Option<String>,
     #[serde(default)]
     seo_noindex: bool,
+    /// An image from the media library, or none.
+    featured_media_id: Option<i64>,
 }
 
 /// Saves an entry's title, content and status, keeps a revision of what was
@@ -232,6 +246,15 @@ pub async fn update(
         invalid!(status => "This entry has no URL yet, so it can't be published from here.");
     }
 
+    if let Some(media) = form.featured_media_id {
+        let image: Option<i64> = db::query!("SELECT id FROM media WHERE id = {media} AND mime_type LIKE 'image/%'")
+            .scalar()
+            .await?;
+        if image.is_none() {
+            invalid!(featured_media_id => "Choose an image from the media library.");
+        }
+    }
+
     let (title, content) = (form.title.unwrap_or_default(), form.content.unwrap_or_default());
     let now = laravel::now();
     db::table("entries")
@@ -239,7 +262,8 @@ pub async fn update(
         .update(values! {
             title: title.as_str(), content: content.as_str(), status: form.status.as_str(),
             seo_title: form.seo_title.as_deref(), seo_description: form.seo_description.as_deref(),
-            seo_canonical: form.seo_canonical.as_deref(), seo_noindex: form.seo_noindex, updated_at: now.clone(),
+            seo_canonical: form.seo_canonical.as_deref(), seo_noindex: form.seo_noindex,
+            featured_media_id: form.featured_media_id, updated_at: now.clone(),
         })
         .await?;
     if entry.kind == "post" {
@@ -323,7 +347,7 @@ async fn save_terms(id: i64, categories: &[i64], tags: &[String]) -> laravel::Re
 }
 
 /// A term's slug as WordPress makes one: lowercase words joined by hyphens.
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let lower: String = name
         .to_lowercase()
         .chars()
@@ -339,7 +363,7 @@ fn slug(name: &str) -> String {
 
 /// Why saving is turned off, if it is: while a WordPress site is still imported,
 /// it owns the content and the next import would replace any edit made here.
-fn locked() -> Option<&'static str> {
+pub(crate) fn locked() -> Option<&'static str> {
     laravel::config().section::<WordPress>().is_source().then_some(
         "WordPress is still imported every minute, so it owns the content until cutover. Edit it in WordPress for now.",
     )
@@ -347,8 +371,8 @@ fn locked() -> Option<&'static str> {
 
 async fn editable(user: &User, id: i64) -> laravel::Result<Editing> {
     let entry: Option<Editing> = db::query!(
-        "SELECT id, type, title, content, status, path, author_id, seo_title, seo_description, seo_canonical,
-                seo_noindex, updated_at FROM entries
+        "SELECT id, type, title, content, status, path, author_id, featured_media_id, seo_title, seo_description,
+                seo_canonical, seo_noindex, updated_at FROM entries
          WHERE id = {id} AND type IN ('post', 'page')"
     )
     .select_one_as()
@@ -362,7 +386,7 @@ async fn editable(user: &User, id: i64) -> laravel::Result<Editing> {
 
 /// WordPress's roles: administrators and editors edit everything, authors and
 /// contributors their own entries, and subscribers nothing.
-fn can_edit(user: &User, author_id: Option<i64>) -> bool {
+pub(crate) fn can_edit(user: &User, author_id: Option<i64>) -> bool {
     match user.role.as_str() {
         "administrator" | "editor" => true,
         "author" | "contributor" => author_id == Some(user.id as i64),

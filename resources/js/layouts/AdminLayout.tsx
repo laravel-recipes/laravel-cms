@@ -1,10 +1,11 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-/** The admin's screens, in WordPress's order. Media, Users and Settings come later. */
+/** The admin's screens, in WordPress's order. Users and Settings come later. */
 const menu = [
     { label: 'Dashboard', href: '/admin', match: /^\/admin\/?$/ },
     { label: 'Posts', href: '/admin/entries?kind=post', match: /^\/admin\/entries(?!.*kind=page)/ },
+    { label: 'Media', href: '/admin/media', match: /^\/admin\/media/ },
     { label: 'Pages', href: '/admin/entries?kind=page', match: /^\/admin\/entries.*kind=page/ },
     { label: 'Comments', href: '/admin/comments', match: /^\/admin\/comments/ },
 ];

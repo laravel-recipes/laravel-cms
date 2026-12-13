@@ -26,6 +26,7 @@ base64 = "0.22"
 hmac = "0.13"
 md-5 = "0.11"
 subtle = "2"
+imagesize = "0.15.0"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

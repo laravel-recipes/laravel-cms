@@ -1,6 +1,7 @@
-import { useForm } from '@inertiajs/react';
+import { useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 import Editor from '../../admin/editor/Editor';
+import { MediaPicker } from '../../admin/media';
 import AdminLayout from '../../layouts/AdminLayout';
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
         /** Its category IDs and tag names. Pages have none. */
         categories: number[];
         tags: string[];
+        /** Its featured image, if it has one. */
+        featured: Featured | null;
         seo_title: string | null;
         seo_description: string | null;
         seo_canonical: string | null;
@@ -28,10 +31,17 @@ interface Props {
     statuses: { value: string; label: string }[];
     /** Why saving is turned off, such as while WordPress still owns the content. */
     locked: string | null;
+    /** Whether this user may open the media library, as WordPress's `upload_files`. */
+    can_upload: boolean;
 }
 
+type Featured = { id: number; url: string; alt: string };
+
 /** WordPress's edit screen: the title and editor in the middle, and Publish in the sidebar. */
-export default function Edit({ entry, categories, seo_defaults, statuses, locked }: Props) {
+export default function Edit({ entry, categories, seo_defaults, statuses, locked, can_upload }: Props) {
+    const { errors } = usePage<{ errors: Record<string, string> }>().props;
+    const [featured, setFeatured] = useState<Featured | null>(entry.featured);
+    const [picking, setPicking] = useState(false);
     const form = useForm({
         title: entry.title,
         content: entry.content,
@@ -42,7 +52,12 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
         seo_description: entry.seo_description ?? '',
         seo_canonical: entry.seo_canonical ?? '',
         seo_noindex: entry.seo_noindex,
+        featured_media_id: entry.featured?.id ?? null,
     });
+    const feature = (image: Featured | null) => {
+        setFeatured(image);
+        form.setData('featured_media_id', image?.id ?? null);
+    };
     const noun = entry.kind === 'page' ? 'Page' : 'Post';
     const save = (event: FormEvent) => {
         event.preventDefault();
@@ -109,6 +124,54 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
                             </Panel>
                         </>
                     )}
+                    <Panel title="Featured image">
+                        {featured ? (
+                            <button
+                                type="button"
+                                onClick={() => setPicking(true)}
+                                disabled={!can_upload}
+                                aria-label="Replace featured image"
+                                className="block w-full"
+                            >
+                                <img src={featured.url} alt={featured.alt} className="w-full rounded-sm" />
+                            </button>
+                        ) : (
+                            can_upload && (
+                                <button type="button" onClick={() => setPicking(true)} className="underline">
+                                    Set featured image
+                                </button>
+                            )
+                        )}
+                        {featured && can_upload && (
+                            <div className="flex gap-4">
+                                <button type="button" onClick={() => setPicking(true)} className="underline">
+                                    Replace
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => feature(null)}
+                                    className="text-[#F53003] underline"
+                                >
+                                    Remove featured image
+                                </button>
+                            </div>
+                        )}
+                        {form.errors.featured_media_id && (
+                            <p className="text-[#F53003]">{form.errors.featured_media_id}</p>
+                        )}
+                        {picking && (
+                            <MediaPicker
+                                entry={entry.id}
+                                chosen={featured?.id ?? null}
+                                error={errors.file}
+                                onChoose={(item) => {
+                                    feature({ id: item.media.id, url: item.url, alt: item.media.alt });
+                                    setPicking(false);
+                                }}
+                                onClose={() => setPicking(false)}
+                            />
+                        )}
+                    </Panel>
                     <Panel title="SEO">
                         <label className="block">
                             Title

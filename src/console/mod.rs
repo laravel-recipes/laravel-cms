@@ -1,6 +1,7 @@
 mod entries;
 mod import;
 mod inspire;
+mod media;
 mod pages;
 
 use laravel::schedule::{self, Schedule};
