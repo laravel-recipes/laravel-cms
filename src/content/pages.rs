@@ -36,6 +36,8 @@ pub struct Page {
     pub html: String,
     /// Blocks and shortcodes the page couldn't render, comma-separated.
     pub unrendered: Option<String>,
+    /// The page's other Query Loop pages, by query string such as `query-1-page=2`.
+    pub variants: Vec<(String, Page)>,
 }
 
 #[derive(db::FromRow)]
@@ -54,6 +56,7 @@ impl Page {
             status: u16::try_from(page.status).unwrap_or(200),
             html: page.html,
             unrendered: page.unrendered,
+            variants: Vec::new(),
         }))
     }
 
@@ -99,10 +102,18 @@ pub async fn refresh() -> laravel::Result<Refresh> {
         }
     }
     let paths: Vec<String> = drafts.keys().cloned().collect();
-    let pages: BTreeMap<String, Page> = paths
+    let mut pages = BTreeMap::new();
+    for (path, mut page) in paths
         .into_iter()
         .zip(draw(&site, drafts.into_values().collect()).await?)
-        .collect();
+    {
+        // A Query Loop's other pages are stored on the page's URL with their query string.
+        for (query, variant) in std::mem::take(&mut page.variants) {
+            let separator = if path.contains('?') { '&' } else { '?' };
+            pages.insert(format!("{path}{separator}{query}"), variant);
+        }
+        pages.insert(path, page);
+    }
 
     let stored: HashMap<String, String> = db::query!("SELECT path, hash FROM pages")
         .select_as::<StoredHash>()
@@ -261,6 +272,13 @@ struct Drawn {
 struct DrawnPage {
     html: String,
     unrendered: Vec<String>,
+    variants: Vec<Variant>,
+}
+
+#[derive(Deserialize)]
+struct Variant {
+    query: String,
+    html: String,
 }
 
 /// Renders drafts to HTML with React, in one Node process for all of them.
@@ -285,11 +303,25 @@ async fn draw(site: &Site, drafts: Vec<Draft>) -> laravel::Result<Vec<Page>> {
         .map(|(draft, drawn)| {
             let mut unrendered = draft.unrendered;
             unrendered.extend(drawn.unrendered);
-            let unrendered = unrendered.into_iter().collect::<Vec<_>>().join(", ");
+            let unrendered = Some(unrendered.into_iter().collect::<Vec<_>>().join(", ")).filter(|u| !u.is_empty());
+            let variants = drawn
+                .variants
+                .into_iter()
+                .map(|variant| {
+                    let page = Page {
+                        status: draft.status,
+                        html: variant.html,
+                        unrendered: unrendered.clone(),
+                        variants: Vec::new(),
+                    };
+                    (variant.query, page)
+                })
+                .collect();
             Page {
                 status: draft.status,
                 html: drawn.html,
-                unrendered: Some(unrendered).filter(|u| !u.is_empty()),
+                unrendered,
+                variants,
             }
         })
         .collect())
@@ -420,8 +452,8 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
             "head": head,
             "site": site,
             "entry": {
-                "id": entry.id, "kind": entry.kind, "title": entry.title, "url": url,
-                "date": entry_date, "datetime": entry.published_at.map(blocks::iso8601),
+                "id": entry.id, "kind": entry.kind, "title": entry.title, "url": url, "template": entry.template,
+                "date": entry_date, "datetime": entry.published_at.map(|at| site.iso8601(at)),
             },
             "date": date,
             "featured": featured,
@@ -507,13 +539,6 @@ struct CommentProps<'a> {
     html: String,
 }
 
-#[derive(Serialize)]
-struct PostSummary {
-    title: String,
-    url: String,
-    date: Option<String>,
-}
-
 /// What an archive lists, shown above its posts, such as `Category: News`.
 #[derive(Serialize)]
 struct Archive {
@@ -549,14 +574,6 @@ fn listing(
         .enumerate()
         .filter_map(|(index, chunk)| {
             let page = index + 1;
-            let summaries: Vec<PostSummary> = chunk
-                .iter()
-                .map(|post| PostSummary {
-                    url: site.url(post.id, post.path.as_deref().unwrap_or_default()),
-                    date: post.published_at.map(|at| site.date(at)),
-                    title: post.title.clone(),
-                })
-                .collect();
             let mut head = head(Some((page, of)));
             head.canonical = head.canonical.or_else(|| Some(absolute(&url(page))));
             if page > 1 {
@@ -564,11 +581,11 @@ fn listing(
                 head.canonical = Some(absolute(&url(page)));
             }
             let props = json!({
-                "head": head, "site": site, "posts": summaries, "archive": archive,
+                "head": head, "site": site, "posts": chunk.iter().map(|post| post.id).collect::<Vec<_>>(), "archive": archive,
                 "newer": (page > 1).then(|| url(page - 1)),
                 "older": (page < of).then(|| url(page + 1)),
             });
-            Some((url(page), Draft::new(200, "posts", props).ok()?))
+            Some((url(page), Draft::new(200, "archive", props).ok()?))
         })
         .collect()
 }

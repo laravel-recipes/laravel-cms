@@ -4,16 +4,15 @@
 use std::collections::{BTreeMap, HashMap};
 
 use laravel::db;
-use laravel::time::{Dates, Timestamp};
+use laravel::time::Timestamp;
 use regex::Regex;
 use serde::Serialize;
 
-use super::{MenuItem, Site, term_path};
+use super::{Media, MenuItem, Site, term_path};
 
-/// How many recent posts Latest Posts can choose from, and comments Latest Comments.
-const RECENT_POSTS: i64 = 100;
+/// How many recent comments Latest Comments can choose from.
 const RECENT_COMMENTS: i64 = 20;
-/// Latest Posts trims excerpts to at most 100 words.
+/// Excerpts are trimmed to at most 100 words, and one more says the content goes on.
 const EXCERPT_WORDS: usize = 101;
 
 #[derive(Serialize)]
@@ -21,8 +20,13 @@ pub struct BlockData {
     name: String,
     tagline: String,
     front_page_id: Option<i64>,
-    posts: Vec<PostLink>,
-    pages: Vec<PageLink>,
+    /// Every published post, newest first, for Latest Posts, Query Loops and archives.
+    posts: Vec<Listed>,
+    /// Published pages, by menu order then title.
+    pages: Vec<Listed>,
+    /// Authors' display names, by user ID.
+    authors: BTreeMap<i64, String>,
+    posts_per_page: usize,
     categories: Vec<TermLink>,
     tags: Vec<TermLink>,
     archives: Vec<MonthLink>,
@@ -33,32 +37,42 @@ pub struct BlockData {
     menu: Vec<MenuItem>,
 }
 
+/// A published post or page as lists show it.
 #[derive(Serialize)]
-struct PostLink {
+pub struct Listed {
     id: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    parent: Option<i64>,
+    menu_order: i64,
     title: String,
     url: String,
     date: Option<String>,
     datetime: Option<String>,
-    /// The post's own excerpt, as HTML.
+    timestamp: Option<i64>,
+    /// Its own excerpt, as WordPress stores it.
     excerpt: String,
     /// The start of its content as escaped text, for an excerpt when it has none.
     words: String,
+    author: Option<i64>,
     categories: Vec<i64>,
+    tags: Vec<i64>,
+    featured: Option<Featured>,
 }
 
 #[derive(Serialize)]
-struct PageLink {
-    id: i64,
-    parent: Option<i64>,
-    title: String,
+struct Featured {
     url: String,
+    alt: String,
+    width: Option<i64>,
+    height: Option<i64>,
 }
 
 #[derive(Serialize)]
 struct TermLink {
     id: i64,
     name: String,
+    slug: String,
     url: String,
     parent: Option<i64>,
     count: i64,
@@ -93,12 +107,31 @@ struct Navigation {
 #[derive(db::FromRow)]
 struct EntryRow {
     id: i64,
+    title: String,
+    content: String,
+    published_at: Option<Timestamp>,
+}
+
+#[derive(db::FromRow)]
+struct ListedRow {
+    id: i64,
+    #[db(rename = "type")]
+    kind: String,
     parent_id: Option<i64>,
+    menu_order: i64,
     path: Option<String>,
     title: String,
     excerpt: String,
     content: String,
+    author_id: Option<i64>,
+    featured_media_id: Option<i64>,
     published_at: Option<Timestamp>,
+}
+
+#[derive(db::FromRow)]
+struct Author {
+    id: i64,
+    name: String,
 }
 
 #[derive(db::FromRow)]
@@ -131,17 +164,23 @@ struct CommentRow {
 
 impl BlockData {
     pub async fn load(site: &Site) -> laravel::Result<Self> {
-        let (recent_posts, recent_comments) = (RECENT_POSTS, RECENT_COMMENTS);
-        let posts: Vec<EntryRow> = db::query!(
-            "SELECT id, parent_id, path, title, excerpt, content, published_at FROM entries
-             WHERE type = 'post' AND status = 'publish' AND path IS NOT NULL
-             ORDER BY published_at DESC LIMIT {recent_posts}"
+        let recent_comments = RECENT_COMMENTS;
+        let listed: Vec<ListedRow> = db::query!(
+            "SELECT id, type, parent_id, menu_order, path, title, excerpt, content, author_id, featured_media_id,
+                    published_at
+             FROM entries WHERE type IN ('post', 'page') AND status = 'publish' AND path IS NOT NULL
+             ORDER BY published_at DESC, id DESC"
         )
         .select_as()
         .await?;
-        let pages: Vec<EntryRow> = db::query!(
-            "SELECT id, parent_id, path, title, '' AS excerpt, '' AS content, published_at FROM entries
-             WHERE type = 'page' AND status = 'publish' AND path IS NOT NULL ORDER BY menu_order, title"
+        let featured: Vec<Media> = db::query!(
+            "SELECT id, file, alt, width, height FROM media WHERE id IN (
+                SELECT featured_media_id FROM entries WHERE status = 'publish' AND featured_media_id IS NOT NULL)"
+        )
+        .select_as()
+        .await?;
+        let authors: Vec<Author> = db::query!(
+            "SELECT id, name FROM users WHERE id IN (SELECT author_id FROM entries WHERE status = 'publish')"
         )
         .select_as()
         .await?;
@@ -155,14 +194,14 @@ impl BlockData {
         )
         .select_as()
         .await?;
-        let post_categories: Vec<EntryTerm> = db::query!(
+        let entry_terms: Vec<EntryTerm> = db::query!(
             "SELECT et.entry_id, et.term_id FROM entry_terms et
-             JOIN terms t ON t.id = et.term_id WHERE t.taxonomy = 'category'"
+             JOIN terms t ON t.id = et.term_id WHERE t.taxonomy IN ('category', 'post_tag')"
         )
         .select_as()
         .await?;
         let months: Vec<EntryRow> = db::query!(
-            "SELECT id, parent_id, path, '' AS title, '' AS excerpt, '' AS content, published_at FROM entries
+            "SELECT id, '' AS title, '' AS content, published_at FROM entries
              WHERE type = 'post' AND status = 'publish' AND published_at IS NOT NULL ORDER BY published_at DESC"
         )
         .select_as()
@@ -176,17 +215,50 @@ impl BlockData {
         .select_as()
         .await?;
         let navigations: Vec<EntryRow> = db::query!(
-            "SELECT id, parent_id, path, title, '' AS excerpt, content, published_at FROM entries
+            "SELECT id, title, content, published_at FROM entries
              WHERE type = 'wp_navigation' AND status = 'publish' ORDER BY id"
         )
         .select_as()
         .await?;
 
-        let mut categories_of: HashMap<i64, Vec<i64>> = HashMap::new();
-        for row in post_categories {
-            categories_of.entry(row.entry_id).or_default().push(row.term_id);
+        let taxonomy_of: HashMap<i64, &str> = terms.iter().map(|t| (t.id, t.taxonomy.as_str())).collect();
+        let mut terms_of: HashMap<(i64, &str), Vec<i64>> = HashMap::new();
+        for row in entry_terms {
+            if let Some(&taxonomy) = taxonomy_of.get(&row.term_id) {
+                terms_of.entry((row.entry_id, taxonomy)).or_default().push(row.term_id);
+            }
         }
-        let url = |row: &EntryRow| site.url(row.id, row.path.as_deref().unwrap_or_default());
+        let featured: HashMap<i64, Media> = featured.into_iter().map(|m| (m.id, m)).collect();
+        let mut listed: Vec<Listed> = listed
+            .into_iter()
+            .map(|row| Listed {
+                url: site.url(row.id, row.path.as_deref().unwrap_or_default()),
+                date: row.published_at.map(|at| site.date(at)),
+                datetime: row.published_at.map(|at| site.iso8601(at)),
+                timestamp: row.published_at.map(|at| at.as_second()),
+                words: words(&plain_text(&row.content), EXCERPT_WORDS).0,
+                author: row.author_id,
+                categories: terms_of.remove(&(row.id, "category")).unwrap_or_default(),
+                tags: terms_of.remove(&(row.id, "post_tag")).unwrap_or_default(),
+                featured: row
+                    .featured_media_id
+                    .and_then(|id| featured.get(&id))
+                    .map(|m| Featured {
+                        url: site.media_url(&m.file),
+                        alt: m.alt.clone(),
+                        width: m.width,
+                        height: m.height,
+                    }),
+                id: row.id,
+                parent: row.parent_id,
+                menu_order: row.menu_order,
+                title: row.title,
+                excerpt: row.excerpt,
+                kind: row.kind,
+            })
+            .collect();
+        let mut pages: Vec<Listed> = listed.extract_if(.., |entry| entry.kind == "page").collect();
+        pages.sort_by(|a, b| a.menu_order.cmp(&b.menu_order).then_with(|| a.title.cmp(&b.title)));
 
         // WordPress groups posts by month in the site's time zone.
         let mut by_month: Vec<(String, String, usize)> = Vec::new();
@@ -210,6 +282,7 @@ impl BlockData {
                 .map(|term| TermLink {
                     id: term.id,
                     name: term.name.clone(),
+                    slug: term.slug.clone(),
                     url: site.path_url(&term_path(base, term.id, &slugs)),
                     parent: term.parent_id.filter(|id| slugs.contains_key(id)),
                     count: term.count,
@@ -221,28 +294,10 @@ impl BlockData {
             name: site.name.clone(),
             tagline: site.tagline.clone(),
             front_page_id: site.front_page_id,
-            posts: posts
-                .iter()
-                .map(|row| PostLink {
-                    id: row.id,
-                    title: row.title.clone(),
-                    url: url(row),
-                    date: row.published_at.map(|at| site.date(at)),
-                    datetime: row.published_at.map(iso8601),
-                    excerpt: row.excerpt.clone(),
-                    words: words(&plain_text(&row.content), EXCERPT_WORDS).0,
-                    categories: categories_of.remove(&row.id).unwrap_or_default(),
-                })
-                .collect(),
-            pages: pages
-                .iter()
-                .map(|row| PageLink {
-                    id: row.id,
-                    parent: row.parent_id,
-                    title: row.title.clone(),
-                    url: url(row),
-                })
-                .collect(),
+            posts: listed,
+            pages,
+            authors: authors.into_iter().map(|a| (a.id, a.name)).collect(),
+            posts_per_page: site.posts_per_page,
             categories: term_links("category", &site.category_base),
             tags: term_links("post_tag", &site.tag_base),
             archives: by_month
@@ -264,7 +319,7 @@ impl BlockData {
                         url: site.url(c.entry_id, c.entry_path.as_deref().unwrap_or_default()),
                         entry_title: c.entry_title,
                         date: c.created_at.map(|at| site.date(at)),
-                        datetime: c.created_at.map(iso8601),
+                        datetime: c.created_at.map(|at| site.iso8601(at)),
                         excerpt: if trimmed { format!("{excerpt}&hellip;") } else { excerpt },
                     }
                 })
@@ -282,11 +337,6 @@ impl BlockData {
             menu: site.menu.clone(),
         })
     }
-}
-
-/// A date as WordPress's `c` format writes it. The CMS stores UTC.
-pub fn iso8601(at: Timestamp) -> String {
-    at.format("%Y-%m-%dT%H:%M:%S+00:00")
 }
 
 /// HTML content as escaped text, without block comments, shortcodes or tags.

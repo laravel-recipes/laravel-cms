@@ -269,6 +269,46 @@ async fn archives_list_posts_as_wordpress_pages_them(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn query_loop_pages_are_stored_and_served_as_their_own_pages(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    for (id, slug, at) in [
+        (20, "older", "2026-01-01T00:00:00Z"),
+        (21, "newer", "2026-03-01T00:00:00Z"),
+    ] {
+        db::table("entries")
+            .insert(values! {
+                id: id, "type": "post", status: "publish", slug: slug, path: slug, title: slug,
+                content: "", excerpt: "", fields: json!({}), published_at: at.parse::<laravel::time::Timestamp>()?,
+            })
+            .await?;
+    }
+    let content = r#"<!-- wp:query {"queryId":4,"query":{"perPage":1,"postType":"post"}} --><div class="wp-block-query"><!-- wp:post-template --><!-- wp:post-title {"isLink":true} /--><!-- /wp:post-template --></div><!-- /wp:query -->"#;
+    db::table("entries")
+        .filter(db::col("id").eq(5))
+        .update(values! { content: content })
+        .await?;
+    app.command("pages:render").await.assert_successful();
+
+    app.get("/about/")
+        .await
+        .assert_ok()
+        .assert_see("/newer/")
+        .assert_dont_see("/older/");
+    app.get("/about/?query-4-page=2&utm_source=news")
+        .await
+        .assert_ok()
+        .assert_see("/older/")
+        .assert_dont_see("/newer/");
+    app.get("/about/?query-4-page=3").await.assert_status(404);
+    // A page without that loop ignores the parameter, as WordPress does.
+    app.get("/contact/?query-4-page=2")
+        .await
+        .assert_ok()
+        .assert_see("Write to us.");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 

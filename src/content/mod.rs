@@ -28,6 +28,8 @@ pub struct Entry {
     pub seo_description: Option<String>,
     pub seo_canonical: Option<String>,
     pub seo_noindex: bool,
+    /// The WordPress page template it was given, such as `page-no-title`.
+    pub template: Option<String>,
     #[serde(skip)]
     pub published_at: Option<Timestamp>,
 }
@@ -36,7 +38,7 @@ impl Entry {
     pub async fn published_at_path(path: &str) -> laravel::Result<Option<Self>> {
         db::query!(
             "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, published_at
+                    seo_canonical, seo_noindex, template, published_at
              FROM entries WHERE path = {path} AND status = 'publish'"
         )
         .select_one_as()
@@ -46,7 +48,7 @@ impl Entry {
     pub async fn published(id: i64) -> laravel::Result<Option<Self>> {
         db::query!(
             "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, published_at
+                    seo_canonical, seo_noindex, template, published_at
              FROM entries WHERE id = {id} AND status = 'publish'"
         )
         .select_one_as()
@@ -58,7 +60,7 @@ impl Entry {
     pub async fn shareable(id: i64) -> laravel::Result<Option<Self>> {
         db::query!(
             "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, published_at
+                    seo_canonical, seo_noindex, template, published_at
              FROM entries WHERE id = {id} AND status IN ('publish', 'private') AND path IS NOT NULL"
         )
         .select_one_as()
@@ -68,7 +70,7 @@ impl Entry {
     pub async fn public() -> laravel::Result<Vec<Self>> {
         db::query!(
             "SELECT id, type, path, title, content, author_id, featured_media_id, seo_title, seo_description,
-                    seo_canonical, seo_noindex, published_at
+                    seo_canonical, seo_noindex, template, published_at
              FROM entries WHERE status = 'publish' AND path IS NOT NULL ORDER BY id"
         )
         .select_as()
@@ -256,6 +258,12 @@ impl Site {
     /// A moment in the site's time zone.
     pub fn local(&self, at: Timestamp) -> ZonedDateTime {
         at.to_zoned_datetime(self.timezone.clone())
+    }
+
+    /// A moment as WordPress's `c` date format writes it, in the site's time zone,
+    /// such as `2026-12-10T11:36:17+13:00`.
+    pub fn iso8601(&self, at: Timestamp) -> String {
+        self.local(at).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
     }
 
     /// A date as the site shows it, such as `December 10, 2026`.

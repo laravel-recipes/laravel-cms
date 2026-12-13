@@ -37,15 +37,33 @@ export interface EntryProps {
     comments: Comment[];
 }
 
-export interface PostsProps {
+/** What every entry layout gets: the entry's props, its rendered content and the site's content. */
+export interface EntryLayoutProps extends EntryProps {
+    /** The entry's content, rendered from its blocks. */
+    html: string;
+    /** The styles its blocks' layouts need. */
+    css: string;
+    /** The entry as lists show it, with its terms, author and featured image. Private entries have none. */
+    listed: Listed | null;
+    data: BlockData;
+}
+
+/** A list of posts: the front page or posts page, or a category, tag or date archive. */
+export interface ArchiveProps {
     head: Head;
     site: Site;
-    posts: { title: string; url: string; date: string | null }[];
+    /** The IDs of the posts on this page, which `BlockData` has. */
+    posts: number[];
     /** What an archive lists, such as `Category: News`. The front and posts pages have none. */
     archive: { label: string; name: string; description: string | null } | null;
     /** The URLs of the pages of newer and older posts. */
     newer: string | null;
     older: string | null;
+}
+
+export interface ArchiveLayoutProps extends Omit<ArchiveProps, 'posts'> {
+    posts: Listed[];
+    data: BlockData;
 }
 
 export interface NotFoundProps {
@@ -62,6 +80,30 @@ export interface CurrentEntry {
     date: string | null;
     /** The date in ISO 8601, for `<time datetime>`. */
     datetime: string | null;
+    /** The WordPress page template it was given, such as `page-no-title`, which can pick its layout. */
+    template?: string | null;
+}
+
+/** A published post or page as lists and Query Loops show it. */
+export interface Listed {
+    id: number;
+    type: 'post' | 'page';
+    parent: number | null;
+    menu_order: number;
+    title: string;
+    url: string;
+    date: string | null;
+    datetime: string | null;
+    /** Seconds since 1970, for sorting by date. */
+    timestamp: number | null;
+    /** Its own excerpt, as WordPress stores it. */
+    excerpt: string;
+    /** The start of its content as escaped text, at most 101 words, for an excerpt when it has none. */
+    words: string;
+    author: number | null;
+    categories: number[];
+    tags: number[];
+    featured: { url: string; alt: string; width: number | null; height: number | null } | null;
 }
 
 /** The site's content that dynamic blocks show, sent once for every page. */
@@ -69,21 +111,14 @@ export interface BlockData {
     name: string;
     tagline: string;
     front_page_id: number | null;
-    /** The most recent posts, newest first. */
-    posts: {
-        id: number;
-        title: string;
-        url: string;
-        date: string | null;
-        datetime: string | null;
-        /** The post's own excerpt, as HTML. */
-        excerpt: string;
-        /** The start of its content as escaped text, for an excerpt when it has none. */
-        words: string;
-        categories: number[];
-    }[];
+    /** Every published post, newest first. */
+    posts: Listed[];
     /** Published pages, by menu order then title. */
-    pages: { id: number; parent: number | null; title: string; url: string }[];
+    pages: Listed[];
+    /** Authors' display names, by user ID. */
+    authors: Record<string, string>;
+    /** How many posts a list shows per page. */
+    posts_per_page: number;
     categories: TermLink[];
     tags: TermLink[];
     /** Months with posts, newest first. */
@@ -110,6 +145,7 @@ export interface BlockData {
 export interface TermLink {
     id: number;
     name: string;
+    slug: string;
     url: string;
     parent: number | null;
     /** Its published posts. */
@@ -118,11 +154,13 @@ export interface TermLink {
 
 export type PageRequest =
     | { path: string; page: 'entry'; props: EntryProps }
-    | { path: string; page: 'posts'; props: PostsProps }
+    | { path: string; page: 'archive'; props: ArchiveProps }
     | { path: string; page: 'not_found'; props: NotFoundProps };
 
 export interface PageResult {
     path: string;
     html: string;
     unrendered: string[];
+    /** The page's other Query Loop pages, by query string such as `query-1-page=2`. */
+    variants: { query: string; html: string }[];
 }

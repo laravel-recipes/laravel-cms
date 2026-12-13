@@ -17,7 +17,11 @@ const REDIRECT_CACHE: &str = "public, max-age=0, s-maxage=300";
 /// The front page: WordPress's static front page, or the latest posts. It also
 /// answers WordPress's `?p=123` and `?page_id=45` URLs.
 pub async fn home(request: Request) -> laravel::Result<Response> {
-    if let Some(response) = by_id(request.uri().query().unwrap_or_default()).await? {
+    let query = request.uri().query().unwrap_or_default();
+    if let Some(response) = by_id(query).await? {
+        return Ok(response);
+    }
+    if let Some(response) = loop_page("/", query).await? {
         return Ok(response);
     }
     if let Some(page) = Page::stored("/").await? {
@@ -52,6 +56,9 @@ async fn by_id(query: &str) -> laravel::Result<Option<Response>> {
     };
     let url = site.url(entry.id, entry.path.as_deref().unwrap_or_default());
     if url == format!("/?{key}={id}") {
+        if let Some(response) = loop_page(&url, query).await? {
+            return Ok(Some(response));
+        }
         let page = match Page::stored(&url).await? {
             Some(page) => page,
             None => pages::entry(&site, entry).await?,
@@ -88,6 +95,9 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
             .into_response()
             .with_header("cache-control", REDIRECT_CACHE));
     }
+    if let Some(response) = loop_page(requested, request.uri().query().unwrap_or_default()).await? {
+        return Ok(response);
+    }
     if let Some(page) = Page::stored(requested).await? {
         return Ok(respond(page));
     }
@@ -120,6 +130,31 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
             .with_header("cache-control", REDIRECT_CACHE));
     }
     Ok(respond(pages::entry(&site, entry).await?))
+}
+
+/// A page of a Query Loop past its first, such as `/news/?query-1-page=2`, which
+/// is stored as its own page. Pages past the last one aren't found. Any other
+/// parameters, such as `utm_source`, are ignored, as for every stored page.
+async fn loop_page(url: &str, query: &str) -> laravel::Result<Option<Response>> {
+    let pattern = Regex::new(r"^query(?:-\d+)?-page$").unwrap();
+    let asked = query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        let page = value.parse::<u32>().ok()?;
+        pattern.is_match(key).then_some((key, page))
+    });
+    let Some((key, page)) = asked.filter(|(_, page)| *page > 1) else {
+        return Ok(None);
+    };
+    let separator = if url.contains('?') { '&' } else { '?' };
+    if let Some(page) = Page::stored(&format!("{url}{separator}{key}={page}")).await? {
+        return Ok(Some(respond(page)));
+    }
+    // A page past a loop's last is not found. A page without that loop, or whose
+    // loop has one page, answers as it would without the parameter.
+    if Page::stored(&format!("{url}{separator}{key}=2")).await?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(respond(pages::not_found(&Site::load().await?).await?)))
 }
 
 /// An entry, private ones included, for someone holding a signed link to it.

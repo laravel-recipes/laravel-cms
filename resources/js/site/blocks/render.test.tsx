@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { BlockData } from '../types';
+import type { BlockData, Listed } from '../types';
 import { register, render } from './render';
 
 test('renders saved HTML with inner blocks in place, and no delimiters', () => {
@@ -82,6 +82,25 @@ test('blocks with layouts get the classes and CSS WordPress gives them', async (
     );
 });
 
+/** A published post or page, with what a test doesn't name left empty. */
+function listing(fields: Partial<Listed> & Pick<Listed, 'id' | 'title' | 'url'>): Listed {
+    return {
+        type: 'post',
+        parent: null,
+        menu_order: 0,
+        date: null,
+        datetime: null,
+        timestamp: null,
+        excerpt: '',
+        words: '',
+        author: null,
+        categories: [],
+        tags: [],
+        featured: null,
+        ...fields,
+    };
+}
+
 test('dynamic blocks render the site content in the markup WordPress 7.2 gives', async () => {
     await import('./dynamic');
     const data: BlockData = {
@@ -89,7 +108,7 @@ test('dynamic blocks render the site content in the markup WordPress 7.2 gives',
         tagline: 'REST import probe',
         front_page_id: 7,
         posts: [
-            {
+            listing({
                 id: 10,
                 title: 'Zebra',
                 url: '/zebra/',
@@ -98,26 +117,27 @@ test('dynamic blocks render the site content in the markup WordPress 7.2 gives',
                 excerpt: 'Hand excerpt',
                 words: 'z',
                 categories: [2],
-            },
-            {
+            }),
+            listing({
                 id: 1,
                 title: 'Apple',
                 url: '/apple/',
                 date: 'December 9, 2026',
                 datetime: '2026-12-09T08:00:00+00:00',
-                excerpt: '',
                 words: 'one two three',
                 categories: [1],
-            },
+            }),
         ],
         pages: [
-            { id: 9, parent: null, title: 'About', url: '/about/' },
-            { id: 7, parent: null, title: 'Home', url: '/' },
-            { id: 31, parent: 9, title: 'Team', url: '/about/team/' },
+            listing({ id: 9, type: 'page', title: 'About', url: '/about/' }),
+            listing({ id: 7, type: 'page', title: 'Home', url: '/' }),
+            listing({ id: 31, type: 'page', parent: 9, title: 'Team', url: '/about/team/' }),
         ],
+        authors: {},
+        posts_per_page: 10,
         categories: [
-            { id: 3, name: 'Guides', url: '/category/guides/', parent: null, count: 0 },
-            { id: 2, name: 'News', url: '/category/news/', parent: null, count: 1 },
+            { id: 3, name: 'Guides', slug: 'guides', url: '/category/guides/', parent: null, count: 0 },
+            { id: 2, name: 'News', slug: 'news', url: '/category/news/', parent: null, count: 1 },
         ],
         tags: [],
         archives: [{ label: 'December 2026', url: '/2026/12/', count: 2 }],
@@ -146,4 +166,69 @@ test('dynamic blocks render the site content in the markup WordPress 7.2 gives',
     expect(html('<!-- wp:navigation {"overlayMenu":"never"} --><!-- wp:page-list /--><!-- /wp:navigation -->')).toBe(
         '<nav class="wp-block-navigation is-layout-flex wp-block-navigation-is-layout-flex"><ul class="wp-block-navigation__container wp-block-navigation"><ul class="wp-block-page-list"><li class="wp-block-pages-list__item current-menu-ancestor has-child wp-block-navigation-item open-on-hover-click"><a class="wp-block-pages-list__item__link wp-block-navigation-item__content" href="/about/">About</a><button aria-label="About submenu" class="wp-block-navigation__submenu-icon wp-block-navigation-submenu__toggle" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false"><path d="M1.50002 4L6.00002 8L10.5 4" stroke-width="1.5"></path></svg></button><ul class="wp-block-navigation__submenu-container"><li class="wp-block-pages-list__item current-menu-item wp-block-navigation-item open-on-hover-click"><a class="wp-block-pages-list__item__link wp-block-navigation-item__content" href="/about/team/" aria-current="page">Team</a></li></ul></li><li class="wp-block-pages-list__item wp-block-navigation-item open-on-hover-click menu-item-home"><a class="wp-block-pages-list__item__link wp-block-navigation-item__content" href="/">Home</a></li></ul></ul></nav>',
     );
+});
+
+test('a Query Loop renders its posts a page at a time, in the markup WordPress 7.2 gives', async () => {
+    await import('./query');
+    const data: BlockData = {
+        name: 'Probe Site',
+        tagline: '',
+        front_page_id: null,
+        posts: [
+            listing({
+                id: 10,
+                title: 'Zebra',
+                url: '/zebra/',
+                timestamp: 200,
+                excerpt: 'Hand excerpt',
+                categories: [2],
+                tags: [4],
+                featured: { url: '/uploads/z.png', alt: 'A zebra', width: 800, height: 400 },
+            }),
+            listing({ id: 1, title: 'Apple', url: '/apple/', timestamp: 100, words: 'one two three', categories: [1] }),
+            listing({ id: 5, title: 'Child', url: '/child/', timestamp: 50, categories: [6] }),
+        ],
+        pages: [],
+        authors: {},
+        posts_per_page: 10,
+        categories: [
+            { id: 2, name: 'News', slug: 'news', url: '/category/news/', parent: null, count: 1 },
+            { id: 6, name: 'Local', slug: 'local', url: '/category/news/local/', parent: 2, count: 1 },
+            {
+                id: 1,
+                name: 'Uncategorized',
+                slug: 'uncategorized',
+                url: '/category/uncategorized/',
+                parent: null,
+                count: 1,
+            },
+        ],
+        tags: [{ id: 4, name: 'laravel', slug: 'laravel', url: '/tag/laravel/', parent: null, count: 1 }],
+        archives: [],
+        comments: [],
+        navigations: {},
+        menu: [],
+    };
+    const entry = { id: 50, kind: 'page', title: 'News', url: '/news/', date: null, datetime: null };
+    // One post a page, newest first, from News and Uncategorized but not News's subcategory.
+    const content =
+        '<!-- wp:query {"queryId":1,"query":{"perPage":1,"postType":"post","order":"desc","orderBy":"date","inherit":false,"taxQuery":{"category":[2,1]}}} --><div class="wp-block-query"><!-- wp:post-template --><!-- wp:post-featured-image {"isLink":true} /--><!-- wp:post-title {"isLink":true} /--><!-- wp:post-terms {"term":"category"} /--><!-- wp:post-excerpt {"moreText":"Read more","excerptLength":2} /--><!-- /wp:post-template --><!-- wp:query-pagination --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination --><!-- wp:query-no-results --><p>None.</p><!-- /wp:query-no-results --></div><!-- /wp:query -->';
+
+    const paginated = new Map<string, number>();
+    expect(render(content, { data, entry, paginated }).html).toBe(
+        '<div class="wp-block-query is-layout-flow wp-block-query-is-layout-flow"><ul class="wp-block-post-template is-layout-flow wp-block-post-template-is-layout-flow"><li class="wp-block-post post-10 post type-post status-publish format-standard has-post-thumbnail hentry category-news tag-laravel"><figure class="wp-block-post-featured-image"><a href="/zebra/" target="_self" ><img width="800" height="400" src="/uploads/z.png" class="attachment-post-thumbnail size-post-thumbnail wp-post-image" alt="Zebra" style="object-fit:cover;" /></a></figure><h2 class="wp-block-post-title"><a href="/zebra/" target="_self" >Zebra</a></h2><div class="taxonomy-category wp-block-post-terms"><a href="/category/news/" rel="tag">News</a></div><div class="wp-block-post-excerpt"><p class="wp-block-post-excerpt__excerpt">Hand excerpt</p><p class="wp-block-post-excerpt__more-text"><a class="wp-block-post-excerpt__more-link" href="/zebra/">Read more</a></p></div></li></ul><nav class="wp-block-query-pagination is-layout-flex wp-block-query-pagination-is-layout-flex" aria-label="Pagination"><div class="wp-block-query-pagination-numbers"><span aria-current="page" class="page-numbers current">1</span>\n<a class="page-numbers" href="/news/?query-1-page=2">2</a></div><a href="/news/?query-1-page=2" class="wp-block-query-pagination-next">Next Page</a></nav></div>',
+    );
+    expect([...paginated]).toEqual([['query-1-page', 2]]);
+
+    const second = render(content, { data, entry, pageOf: { 'query-1-page': 2 } }).html;
+    expect(second).toContain(
+        '<li class="wp-block-post post-1 post type-post status-publish format-standard hentry category-uncategorized">',
+    );
+    expect(second).toContain('<p class="wp-block-post-excerpt__excerpt">one two&hellip;</p>');
+    expect(second).toContain('<a href="/news/" class="wp-block-query-pagination-previous">Previous Page</a>');
+    expect(second).not.toContain('pagination-next');
+
+    expect(
+        render(content.replace('"category":[2,1]', '"category":[3]'), { data, entry }).html.replace(/<[^>]*>/g, ''),
+    ).toBe('None.');
 });

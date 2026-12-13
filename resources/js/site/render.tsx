@@ -4,33 +4,78 @@
  * between publishes and visitors get plain, cacheable HTML.
  */
 
+import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import './blocks/core';
 import './blocks/dynamic';
+import './blocks/query';
+import { listed } from './blocks/query';
 import { render } from './blocks/render';
-import Entry from './pages/Entry';
+import Archive from './pages/Archive';
 import NotFound from './pages/NotFound';
-import Posts from './pages/Posts';
-import type { BlockData, PageRequest, PageResult } from './types';
+import Page from './pages/Page';
+import Post from './pages/Post';
+import type { BlockData, EntryLayoutProps, EntryProps, Listed, PageRequest, PageResult } from './types';
+
+/**
+ * The starter layouts for entries, by the WordPress page template an entry was
+ * given (such as `page-no-title`), else by its type. Add one here to give a page
+ * template or a custom post type its own layout; anything else uses `Post`.
+ */
+const entryLayouts: Record<string, ComponentType<EntryLayoutProps>> = {
+    page: Page,
+    post: Post,
+};
 
 export function renderPage(request: PageRequest, data: BlockData): PageResult {
-    let unrendered: string[] = [];
-    let element;
+    const html = (element: React.ReactElement) => `<!DOCTYPE html>${renderToStaticMarkup(element)}`;
     switch (request.page) {
         case 'entry': {
-            const content = render(request.props.content, { data, entry: request.props.entry });
-            unrendered = [...content.unrendered].sort();
-            element = <Entry {...request.props} html={content.html} css={content.css} />;
-            break;
+            const props = request.props;
+            const Layout = entryLayouts[props.entry.template ?? ''] ?? entryLayouts[props.entry.kind] ?? Post;
+            const draw = (pageOf: Record<string, number>, paginated?: Map<string, number>) => {
+                const content = render(props.content, { data, entry: props.entry, pageOf, paginated });
+                return { content, html: html(entryPage(Layout, props, content, data)) };
+            };
+            // Each other page of a paginated Query Loop is its own page, with the loop's other pages on their first.
+            const paginated = new Map<string, number>();
+            const first = draw({}, paginated);
+            const variants = [...paginated].flatMap(([key, pages]) =>
+                Array.from({ length: pages - 1 }, (_, i) => ({
+                    query: `${key}=${i + 2}`,
+                    html: draw({ [key]: i + 2 }).html,
+                })),
+            );
+            return { path: request.path, html: first.html, unrendered: [...first.content.unrendered].sort(), variants };
         }
-        case 'posts':
-            element = <Posts {...request.props} />;
-            break;
+        case 'archive': {
+            const posts = request.props.posts.map((id) => listed(data, id)).filter((p): p is Listed => p !== null);
+            return {
+                path: request.path,
+                html: html(<Archive {...request.props} posts={posts} data={data} />),
+                unrendered: [],
+                variants: [],
+            };
+        }
         case 'not_found':
-            element = <NotFound {...request.props} />;
-            break;
+            return {
+                path: request.path,
+                html: html(<NotFound {...request.props} data={data} />),
+                unrendered: [],
+                variants: [],
+            };
     }
-    return { path: request.path, html: `<!DOCTYPE html>${renderToStaticMarkup(element)}`, unrendered };
+}
+
+function entryPage(
+    Layout: ComponentType<EntryLayoutProps>,
+    props: EntryProps,
+    content: { html: string; css: string },
+    data: BlockData,
+) {
+    return (
+        <Layout {...props} html={content.html} css={content.css} listed={listed(data, props.entry.id)} data={data} />
+    );
 }
 
 async function main() {

@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from 'react';
-import type { BlockData, CurrentEntry } from '../types';
+import type { BlockData, CurrentEntry, Listed } from '../types';
 import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Styles } from './layout';
@@ -27,6 +27,8 @@ export interface BlockProps {
     context: BlockContext;
     /** Renders more block content inside this block, such as the menu a navigation block shows. */
     renderContent: (content: string) => string;
+    /** Renders the block's saved HTML and inner blocks again, with the inner blocks seeing a different context, such as each post of a Query Loop. */
+    renderInner: (context: Partial<BlockContext>) => string;
 }
 
 /** What dynamic blocks read: the site's content, the page's entry, and the blocks this one is inside. */
@@ -35,6 +37,22 @@ export interface BlockContext {
     entry: CurrentEntry | null;
     /** Names of the blocks this one is inside, outermost first. */
     ancestors: string[];
+    /** The Query Loop this block is inside: the posts on its current page. */
+    query: QueryPage | null;
+    /** The arrows and labels of the Query Pagination this block is inside. */
+    pagination: { arrow: string; showLabel: boolean } | null;
+    /** Which page each Query Loop shows, by its URL parameter such as `query-1-page`. Others show their first. */
+    pageOf: Record<string, number>;
+    /** Each paginated Query Loop's parameter and number of pages, so the renderer can draw its other pages. */
+    paginated: Map<string, number>;
+}
+
+export interface QueryPage {
+    posts: Listed[];
+    /** The URL parameter that picks its page, such as `query-1-page`. */
+    key: string;
+    page: number;
+    pages: number;
 }
 
 const emptyData: BlockData = {
@@ -43,6 +61,8 @@ const emptyData: BlockData = {
     front_page_id: null,
     posts: [],
     pages: [],
+    authors: {},
+    posts_per_page: 10,
     categories: [],
     tags: [],
     archives: [],
@@ -74,11 +94,19 @@ export interface Rendered {
 
 export function render(
     content: string,
-    page: { data?: BlockData; entry?: CurrentEntry | null; ancestors?: string[] } = {},
+    page: Partial<Pick<BlockContext, 'data' | 'entry' | 'ancestors' | 'pageOf' | 'paginated'>> = {},
 ): Rendered {
     const unrendered = new Set<string>();
     const styles: Styles = new Map();
-    const context = { data: page.data ?? emptyData, entry: page.entry ?? null, ancestors: page.ancestors ?? [] };
+    const context: BlockContext = {
+        data: page.data ?? emptyData,
+        entry: page.entry ?? null,
+        ancestors: page.ancestors ?? [],
+        query: null,
+        pagination: null,
+        pageOf: page.pageOf ?? {},
+        paginated: page.paginated ?? new Map(),
+    };
     const html = parse(content)
         .map((block) => renderBlock(block, { unrendered, styles }, context))
         .join('');
@@ -92,11 +120,13 @@ interface Collected {
 
 function renderBlock(block: Block, collected: Collected, context: BlockContext): string {
     const inside = block.blockName ? { ...context, ancestors: [...context.ancestors, block.blockName] } : context;
-    const inner = block.innerBlocks.map((child) => renderBlock(child, collected, inside));
-    let next = 0;
-    const html = block.innerContent.map((piece) => piece ?? inner[next++]).join('');
+    const renderInner = (overrides: Partial<BlockContext> = {}) => {
+        const inner = block.innerBlocks.map((child) => renderBlock(child, collected, { ...inside, ...overrides }));
+        let next = 0;
+        return { html: block.innerContent.map((piece) => piece ?? inner[next++]).join(''), inner: inner.join('') };
+    };
     if (block.blockName === null) {
-        return html;
+        return renderInner().html;
     }
 
     // Block supports, such as layout, apply after the block's component, as WordPress's render_block filter does.
@@ -105,18 +135,27 @@ function renderBlock(block: Block, collected: Collected, context: BlockContext):
         if (block.innerContent.length === 0) {
             collected.unrendered.add(`block ${block.blockName}`);
         }
-        return applyLayout(html, block, collected.styles);
+        return applyLayout(renderInner().html, block, collected.styles);
     }
+    // Inner blocks render only if the component asks for them, since a Query Loop
+    // renders them with its own context instead.
+    let once: { html: string; inner: string } | undefined;
+    const inner = () => (once ??= renderInner());
     const output = component({
         block,
         attrs: block.attrs ?? {},
-        html,
-        innerBlocks: inner.join(''),
+        get html() {
+            return inner().html;
+        },
+        get innerBlocks() {
+            return inner().inner;
+        },
         context,
         renderContent: (content) =>
             parse(content)
                 .map((child) => renderBlock(child, collected, inside))
                 .join(''),
+        renderInner: (overrides) => renderInner(overrides).html,
     });
     const rendered = typeof output === 'string' ? output : isValidElement(output) ? renderToStaticMarkup(output) : '';
     return applyLayout(rendered, block, collected.styles);

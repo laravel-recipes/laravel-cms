@@ -14,7 +14,7 @@ import type { BlockContext } from './render';
 import { register } from './render';
 
 /** Escapes text and attribute values, leaving entities already in them alone, as WordPress's esc_attr does. */
-function esc(value: string): string {
+export function esc(value: string): string {
     return value
         .replace(/&(?!(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);)/gi, '&amp;')
         .replace(/</g, '&lt;')
@@ -27,7 +27,7 @@ function esc(value: string): string {
  * The class attribute WordPress's get_block_wrapper_attributes writes: the
  * block's own classes, then its alignment and custom class, then `wp-block-…`.
  */
-function wrapper(attrs: Attributes, name: string, own: (string | false | undefined)[] = []): string {
+export function wrapper(attrs: Attributes, name: string, own: (string | false | undefined)[] = []): string {
     const classes = [
         ...own,
         typeof attrs.align === 'string' && `align${attrs.align}`,
@@ -37,16 +37,16 @@ function wrapper(attrs: Attributes, name: string, own: (string | false | undefin
     return `class="${esc(classes.join(' '))}"`;
 }
 
-const string = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback);
-const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
-const flag = (value: unknown, fallback = false): boolean => (typeof value === 'boolean' ? value : fallback);
+export const string = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback);
+export const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
+export const flag = (value: unknown, fallback = false): boolean => (typeof value === 'boolean' ? value : fallback);
 
-function heading(attrs: Attributes, fallback: number): string {
+export function heading(attrs: Attributes, fallback: number): string {
     const level = number(attrs.level, fallback);
     return level === 0 ? 'p' : `h${Math.trunc(level)}`;
 }
 
-function textAlign(attrs: Attributes): string | false {
+export function textAlign(attrs: Attributes): string | false {
     return typeof attrs.textAlign === 'string' && attrs.textAlign !== '' && `has-text-align-${attrs.textAlign}`;
 }
 
@@ -454,7 +454,11 @@ const MONTHS = [
 
 /** Formats an ISO 8601 date with a PHP date format, such as WordPress's `F j, Y`. Dates are UTC. */
 function phpDate(format: string, iso: string): string {
-    const d = new Date(iso);
+    // Dates carry the site's offset, and show its wall-clock time.
+    const offset = /([+-])(\d{2}):(\d{2})$/.exec(iso);
+    const minutes = offset ? (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) : 0;
+    const epoch = Date.parse(iso);
+    const d = new Date(epoch + minutes * 60_000);
     const pad = (n: number) => String(n).padStart(2, '0');
     const hours12 = d.getUTCHours() % 12 || 12;
     const day = d.getUTCDate();
@@ -489,7 +493,7 @@ function phpDate(format: string, iso: string): string {
         i: pad(d.getUTCMinutes()),
         s: pad(d.getUTCSeconds()),
         c: iso,
-        U: String(Math.floor(d.getTime() / 1000)),
+        U: String(Math.floor(epoch / 1000)),
     };
     let out = '';
     for (let i = 0; i < format.length; i++) {
