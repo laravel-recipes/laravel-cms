@@ -185,6 +185,39 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
     const [held, setHeld] = useState(false);
     const dragging = useRef<number | null>(null);
     const [line, setLine] = useState<number | null>(null);
+    const [moving, setMoving] = useState(false);
+    const pointer = useRef<number | null>(null);
+
+    // While a block is dragged, the window scrolls when the pointer nears its bottom edge, or its
+    // top edge below the sticky formatting toolbar, faster the closer it gets.
+    useEffect(() => {
+        if (!moving) return;
+        const edge = 60;
+        let frame = 0;
+        const step = () => {
+            const y = pointer.current;
+            if (y !== null) {
+                const toolbar =
+                    editor.view.dom.parentElement?.parentElement?.previousElementSibling?.getBoundingClientRect();
+                const top = (toolbar && toolbar.top <= 1 ? toolbar.bottom : 0) + edge;
+                const bottom = window.innerHeight - edge;
+                const depth = y < top ? y - top : y > bottom ? y - bottom : 0;
+                if (depth)
+                    window.scrollBy(0, Math.sign(depth) * Math.ceil((Math.min(Math.abs(depth), edge) / edge) * 20));
+            }
+            frame = requestAnimationFrame(step);
+        };
+        frame = requestAnimationFrame(step);
+        return () => cancelAnimationFrame(frame);
+    }, [moving, editor]);
+    // The pointer, anywhere on the page, while a block is dragged.
+    useEffect(() => {
+        const track = (event: DragEvent) => {
+            if (dragging.current !== null) pointer.current = event.clientY;
+        };
+        document.addEventListener('dragover', track, true);
+        return () => document.removeEventListener('dragover', track, true);
+    }, []);
 
     useEffect(() => {
         if (!held) return;
@@ -301,6 +334,7 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
                     onMouseDown={() => setHeld(true)}
                     onDragStart={(event) => {
                         dragging.current = index;
+                        setMoving(true);
                         event.dataTransfer.effectAllowed = 'move';
                         event.dataTransfer.setData('application/x-laravel-cms-block', String(index));
                         const block = editor.view.nodeDOM(pos);
@@ -308,6 +342,8 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
                     }}
                     onDragEnd={() => {
                         dragging.current = null;
+                        pointer.current = null;
+                        setMoving(false);
                         setLine(null);
                         setHeld(false);
                         editor.commands.focus();
