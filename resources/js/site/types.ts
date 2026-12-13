@@ -19,10 +19,18 @@ export interface Head {
     noindex: boolean;
 }
 
+/** An approved comment on the page's entry, threaded by `parent`. */
 export interface Comment {
+    id: number;
+    parent: number | null;
     author_name: string;
+    author_url: string;
+    /** The commenter's login, when they're a user of the site. */
+    author_login: string | null;
+    by_post_author: boolean;
     date: string;
-    /** Sanitized by the CMS, as WordPress filters commenters' HTML. */
+    datetime: string | null;
+    /** Sanitized by the CMS, as WordPress filters commenters' HTML, in paragraphs. */
     html: string;
 }
 
@@ -98,6 +106,8 @@ export interface CurrentEntry {
     datetime: string | null;
     /** The WordPress page template it was given, such as `page-no-title`, which can pick its layout. */
     template?: string | null;
+    /** Its approved comments, which the page's own entry has and a Query Loop's posts don't. */
+    comments?: Comment[];
 }
 
 /** A published post or page as lists and Query Loops show it. */
@@ -120,6 +130,8 @@ export interface Listed {
     categories: number[];
     tags: number[];
     featured: { url: string; alt: string; width: number | null; height: number | null } | null;
+    /** Its approved comments. */
+    comment_count: number;
 }
 
 /** The site's content that dynamic blocks show, sent once for every page. */
@@ -135,6 +147,9 @@ export interface BlockData {
     authors: Record<string, string>;
     /** How many posts a list shows per page. */
     posts_per_page: number;
+    /** How deep comments nest: 1 when threading is off. */
+    comment_depth: number;
+    comments_newest_first: boolean;
     categories: TermLink[];
     tags: TermLink[];
     /** Months with posts, newest first. */

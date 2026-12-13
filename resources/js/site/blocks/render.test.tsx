@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { BlockData, Listed } from '../types';
+import type { BlockData, Comment, Listed } from '../types';
 import { register, render } from './render';
 
 test('renders saved HTML with inner blocks in place, and no delimiters', () => {
@@ -82,6 +82,27 @@ test('blocks with layouts get the classes and CSS WordPress gives them', async (
     );
 });
 
+/** Site content with nothing in it. */
+function emptyData(): BlockData {
+    return {
+        name: '',
+        tagline: '',
+        front_page_id: null,
+        posts: [],
+        pages: [],
+        authors: {},
+        posts_per_page: 10,
+        comment_depth: 5,
+        comments_newest_first: false,
+        categories: [],
+        tags: [],
+        archives: [],
+        comments: [],
+        navigations: {},
+        menu: [],
+    };
+}
+
 /** A published post or page, with what a test doesn't name left empty. */
 function listing(fields: Partial<Listed> & Pick<Listed, 'id' | 'title' | 'url'>): Listed {
     return {
@@ -97,6 +118,7 @@ function listing(fields: Partial<Listed> & Pick<Listed, 'id' | 'title' | 'url'>)
         categories: [],
         tags: [],
         featured: null,
+        comment_count: 0,
         ...fields,
     };
 }
@@ -135,6 +157,8 @@ test('dynamic blocks render the site content in the markup WordPress 7.2 gives',
         ],
         authors: {},
         posts_per_page: 10,
+        comment_depth: 5,
+        comments_newest_first: false,
         categories: [
             { id: 3, name: 'Guides', slug: 'guides', url: '/category/guides/', parent: null, count: 0 },
             { id: 2, name: 'News', slug: 'news', url: '/category/news/', parent: null, count: 1 },
@@ -191,6 +215,8 @@ test('a Query Loop renders its posts a page at a time, in the markup WordPress 7
         pages: [],
         authors: {},
         posts_per_page: 10,
+        comment_depth: 5,
+        comments_newest_first: false,
         categories: [
             { id: 2, name: 'News', slug: 'news', url: '/category/news/', parent: null, count: 1 },
             { id: 6, name: 'Local', slug: 'local', url: '/category/news/local/', parent: 2, count: 1 },
@@ -245,4 +271,62 @@ test('the Search block renders the form WordPress 7.2 gives, numbering its input
     expect(render(content).html).toBe(expected);
     // A second render gives the same HTML, so an unchanged page isn't purged.
     expect(render(content).html).toBe(expected);
+});
+
+test('the Comment Template threads comments in the markup WordPress 7.2 gives', async () => {
+    await import('./comments');
+    const comment = (id: number, parent: number | null, author: string, extra: Partial<Comment> = {}): Comment => ({
+        id,
+        parent,
+        author_name: author,
+        author_url: '',
+        author_login: null,
+        by_post_author: false,
+        date: 'November 21, 2026',
+        datetime: `2026-11-21T0${id}:00:00+13:00`,
+        html: `<p>By ${author}.</p>\n`,
+        ...extra,
+    });
+    const comments = [
+        comment(4, null, 'Ana', { author_url: 'https://ana.example' }),
+        comment(5, 4, 'Ben'),
+        comment(6, 5, 'admin', { author_login: 'admin', by_post_author: true }),
+        comment(7, null, 'Cy'),
+    ];
+    const entry = {
+        id: 43,
+        kind: 'post',
+        title: 'Comment blocks',
+        url: '/comment-blocks/',
+        date: null,
+        datetime: null,
+        comments,
+    };
+    const content =
+        '<!-- wp:comments --><div class="wp-block-comments"><!-- wp:comments-title {"level":3} /--><!-- wp:comment-template --><!-- wp:comment-author-name /--><!-- wp:comment-date /--><!-- wp:comment-content /--><!-- wp:comment-reply-link /--><!-- /wp:comment-template --><!-- wp:post-comments-form /--></div><!-- /wp:comments -->';
+    const li = (id: number, classes: string, name: string, body: string) =>
+        `<li id="comment-${id}" class="${classes}"><div class="wp-block-comment-author-name">${name}</div><div class="wp-block-comment-date"><time datetime="2026-11-21T0${id}:00:00+13:00"><a href="/comment-blocks/#comment-${id}">November 21, 2026</a></time></div><div class="wp-block-comment-content"><p>By ${body}.</p>\n</div>`;
+    const ana = li(
+        4,
+        'comment even thread-even depth-1',
+        '<a rel="external nofollow ugc" href="https://ana.example" target="_self" >Ana</a>',
+        'Ana',
+    );
+    const ben = (depth: number) => li(5, `comment odd alt depth-${depth}`, 'Ben', 'Ben');
+    const admin = (depth: number) =>
+        li(6, `comment byuser comment-author-admin bypostauthor even depth-${depth}`, 'admin', 'admin');
+    const cy = li(7, 'comment odd alt thread-odd thread-alt depth-1', 'Cy', 'Cy');
+    const title = '<h3 id="comments" class="wp-block-comments-title">4 responses to &#8220;Comment blocks&#8221;</h3>';
+
+    // Expected output from WordPress 7.2 for the same comments, with its URLs made relative.
+    const deep = render(content, { data: { ...emptyData(), comment_depth: 5 }, entry });
+    expect(deep.html).toBe(
+        `<div class="wp-block-comments">${title}<ol class="wp-block-comment-template">${ana}<ol>${ben(2)}<ol>${admin(3)}</li></ol></li></ol></li>${cy}</li></ol></div>`,
+    );
+    // The form waits for comment posting, so the page names it.
+    expect([...deep.unrendered]).toEqual(['block core/post-comments-form']);
+    // Two levels deep, Ben's reply follows inside Ben's comment, at Ben's depth.
+    expect(render(content, { data: { ...emptyData(), comment_depth: 2 }, entry }).html).toContain(
+        `${ana}<ol>${ben(2)}${admin(2)}</li></li></ol></li>${cy}</li>`,
+    );
 });

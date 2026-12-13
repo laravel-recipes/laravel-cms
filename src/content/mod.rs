@@ -182,6 +182,12 @@ pub struct Site {
     pub pretty: bool,
     #[serde(skip)]
     pub posts_per_page: usize,
+    /// How deep comments nest: 1 when WordPress's threading is off.
+    #[serde(skip)]
+    pub comment_depth: usize,
+    /// Whether comments show newest first.
+    #[serde(skip)]
+    pub comments_newest_first: bool,
     /// The site's time zone, in which WordPress shows and groups dates.
     #[serde(skip)]
     pub timezone: TimeZone,
@@ -227,6 +233,16 @@ impl Site {
             date_base,
             pretty: !structure.is_empty() && !structure.contains('?'),
             posts_per_page: text("posts_per_page").parse().ok().filter(|n| *n > 0).unwrap_or(10),
+            // WordPress's defaults: threaded five deep, oldest first.
+            comment_depth: match text("thread_comments").as_str() {
+                "0" => 1,
+                _ => text("thread_comments_depth")
+                    .parse()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .unwrap_or(5),
+            },
+            comments_newest_first: text("comment_order") == "desc",
             timezone: timezone(&text("timezone_string"), &text("gmt_offset")),
             seo: settings
                 .iter()

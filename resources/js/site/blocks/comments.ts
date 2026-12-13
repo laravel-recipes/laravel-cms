@@ -1,0 +1,169 @@
+/**
+ * The Comments block's inner blocks, in the markup WordPress 7.2 gives them, read
+ * from the approved comments of the page's entry.
+ *
+ * Public pages are static, so a few parts render nothing on purpose: avatars (a
+ * request to Gravatar), edit links (they're for logged-in editors), and reply
+ * links and pagination, which need comment posting and paged comments. The
+ * Comments Form block has no component until the CMS accepts comments, so pages
+ * that use it name it as unrendered.
+ */
+
+import type { Comment } from '../types';
+import { esc, flag, heading, phpDate, string, textAlign, wrapper } from './dynamic';
+import { listed } from './query';
+import type { BlockContext } from './render';
+import { register } from './render';
+
+function commentsOf(context: BlockContext): Comment[] {
+    return context.entry?.comments ?? [];
+}
+
+/** The number of approved comments on the entry a block shows. */
+function countOf(context: BlockContext): number {
+    return listed(context.data, context.entry?.id)?.comment_count ?? commentsOf(context).length;
+}
+
+register('core/comments-title', ({ attrs, context }) => {
+    const count = commentsOf(context).length;
+    if (count === 0 || !context.entry) {
+        return '';
+    }
+    const showTitle = flag(attrs.showPostTitle, true);
+    const showCount = flag(attrs.showCommentsCount, true);
+    const title = `&#8220;${esc(context.entry.title)}&#8221;`;
+    const one = count === 1;
+    let text: string;
+    if (showCount) {
+        text = one ? 'One response' : `${count} responses`;
+        text += showTitle ? ` to ${title}` : '';
+    } else {
+        text = one ? 'Response' : 'Responses';
+        text += showTitle ? ` to ${title}` : '';
+    }
+    const tag = heading(attrs, 2);
+    return `<${tag} id="comments" ${wrapper(attrs, 'comments-title', [textAlign(attrs)])}>${text}</${tag}>`;
+});
+
+/** WordPress's `sanitize_html_class`, for a commenter's login in a class name. */
+function htmlClass(value: string): string {
+    return value.replace(/%[a-fA-F0-9]{2}/g, '').replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+register('core/comment-template', ({ attrs, context, renderInner }) => {
+    let comments = commentsOf(context);
+    if (comments.length === 0) {
+        return '';
+    }
+    if (context.data.comments_newest_first) {
+        comments = [...comments].reverse();
+    }
+    const ids = new Set(comments.map((c) => c.id));
+    const maxDepth = Math.max(1, context.data.comment_depth);
+    // Without threading, every comment is listed on its own, by date.
+    const childrenOf = (parent: number | null) =>
+        maxDepth === 1
+            ? parent === null
+                ? comments
+                : []
+            : comments.filter((c) => (c.parent !== null && ids.has(c.parent) ? c.parent : null) === parent);
+    // WordPress's comment_class counts every comment, and top-level ones apart, to alternate them.
+    let alt = 0;
+    let threadAlt = 0;
+
+    const list = (parent: number | null, depth: number): string =>
+        childrenOf(parent)
+            .map((comment) => {
+                const classes = ['comment'];
+                if (comment.author_login !== null) {
+                    classes.push('byuser', `comment-author-${htmlClass(comment.author_login)}`);
+                }
+                if (comment.by_post_author) {
+                    classes.push('bypostauthor');
+                }
+                classes.push(alt++ % 2 ? 'odd alt' : 'even');
+                if (depth === 1) {
+                    classes.push(threadAlt++ % 2 ? 'thread-odd thread-alt' : 'thread-even');
+                }
+                classes.push(`depth-${depth}`);
+                const body = renderInner({ comment });
+                const hasChildren = childrenOf(comment.id).length > 0;
+                // Past the deepest level, replies follow inside their parent, at its depth.
+                const replies = !hasChildren
+                    ? ''
+                    : depth < maxDepth
+                      ? `<ol>${list(comment.id, depth + 1)}</ol>`
+                      : list(comment.id, depth);
+                return `<li id="comment-${comment.id}" class="${classes.join(' ')}">${body}${replies}</li>`;
+            })
+            .join('');
+
+    return `<ol ${wrapper(attrs, 'comment-template')}>${list(null, 1)}</ol>`;
+});
+
+register('core/comment-author-name', ({ attrs, context }) => {
+    const comment = context.comment;
+    if (!comment) {
+        return '';
+    }
+    let name = esc(comment.author_name || 'Anonymous');
+    if (flag(attrs.isLink, true) && comment.author_url) {
+        const target = esc(string(attrs.linkTarget, '_self'));
+        name = `<a rel="external nofollow ugc" href="${esc(comment.author_url)}" target="${target}" >${name}</a>`;
+    }
+    return `<div ${wrapper(attrs, 'comment-author-name', [textAlign(attrs)])}>${name}</div>`;
+});
+
+register('core/comment-date', ({ attrs, context }) => {
+    const comment = context.comment;
+    if (!comment?.datetime) {
+        return '';
+    }
+    const format = string(attrs.format);
+    let date = esc(format ? phpDate(format, comment.datetime) : comment.date);
+    if (flag(attrs.isLink, true)) {
+        date = `<a href="${esc(context.entry?.url ?? '')}#comment-${comment.id}">${date}</a>`;
+    }
+    return `<div ${wrapper(attrs, 'comment-date')}><time datetime="${esc(comment.datetime)}">${date}</time></div>`;
+});
+
+register('core/comment-content', ({ attrs, context }) => {
+    const comment = context.comment;
+    if (!comment) {
+        return '';
+    }
+    return `<div ${wrapper(attrs, 'comment-content', [textAlign(attrs)])}>${comment.html}</div>`;
+});
+
+// Parts that render nothing on static pages; see the top of this file.
+for (const name of [
+    'core/comment-author-avatar',
+    'core/comment-edit-link',
+    'core/comment-reply-link',
+    'core/comments-pagination',
+    'core/comments-pagination-previous',
+    'core/comments-pagination-numbers',
+    'core/comments-pagination-next',
+]) {
+    register(name, () => '');
+}
+
+register('core/post-comments-count', ({ attrs, context }) => {
+    if (!context.entry) {
+        return '';
+    }
+    return `<div ${wrapper(attrs, 'post-comments-count', [textAlign(attrs)])}>${countOf(context)}</div>`;
+});
+
+register('core/post-comments-link', ({ attrs, context }) => {
+    const entry = context.entry;
+    if (!entry) {
+        return '';
+    }
+    const count = countOf(context);
+    const text = count === 0 ? 'No comments' : count === 1 ? 'One comment' : `${count} comments`;
+    // WordPress leaves this one href unquoted.
+    const href = `${esc(entry.url)}#${count === 0 ? 'respond' : 'comments'}`;
+    const link = `<a href=${href}>${text}<span class="screen-reader-text"> on ${esc(entry.title)}</span></a>`;
+    return `<div ${wrapper(attrs, 'post-comments-link', [textAlign(attrs)])}>${link}</div>`;
+});

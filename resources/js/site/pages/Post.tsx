@@ -1,5 +1,5 @@
 import SiteLayout from '../layouts/SiteLayout';
-import type { EntryLayoutProps } from '../types';
+import type { Comment, EntryLayoutProps } from '../types';
 
 /**
  * A post: its title, date, author and categories, its content, its tags, links
@@ -81,18 +81,48 @@ export default function Post({
                 </nav>
             )}
             {comments.length > 0 && (
-                <section className="comments">
+                <section className="comments" id="comments">
                     <h2>Comments</h2>
-                    {comments.map((comment, index) => (
-                        <div className="comment" key={index}>
-                            <p className="comment-meta">
-                                <strong>{comment.author_name}</strong> <time>{comment.date}</time>
-                            </p>
-                            <div dangerouslySetInnerHTML={{ __html: comment.html }} />
-                        </div>
-                    ))}
+                    <CommentList comments={comments} parent={null} />
                 </section>
             )}
         </SiteLayout>
+    );
+}
+
+/** Comments with `parent`, each with its replies nested below it. */
+function CommentList({ comments, parent }: { comments: Comment[]; parent: number | null }) {
+    const ids = new Set(comments.map((c) => c.id));
+    const here = comments.filter((c) => (c.parent !== null && ids.has(c.parent) ? c.parent : null) === parent);
+    if (here.length === 0) {
+        return null;
+    }
+    return (
+        <ol className={parent === null ? 'comment-list' : 'children'}>
+            {here.map((comment) => (
+                <li
+                    className={`comment${comment.by_post_author ? ' bypostauthor' : ''}`}
+                    id={`comment-${comment.id}`}
+                    key={comment.id}
+                >
+                    <p className="comment-meta">
+                        <strong>
+                            {comment.author_url ? (
+                                <a href={comment.author_url} rel="external nofollow ugc">
+                                    {comment.author_name}
+                                </a>
+                            ) : (
+                                comment.author_name
+                            )}
+                        </strong>{' '}
+                        <a href={`#comment-${comment.id}`}>
+                            <time dateTime={comment.datetime ?? undefined}>{comment.date}</time>
+                        </a>
+                    </p>
+                    <div className="comment-content" dangerouslySetInnerHTML={{ __html: comment.html }} />
+                    <CommentList comments={comments} parent={comment.id} />
+                </li>
+            ))}
+        </ol>
     );
 }

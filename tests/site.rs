@@ -354,6 +354,43 @@ async fn search_finds_published_entries_by_their_words(app: Application) -> lara
 }
 
 #[laravel::test]
+async fn approved_comments_show_threaded_in_wordpress_paragraphs(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    db::table("entries")
+        .insert(values! {
+            id: 20, "type": "post", status: "publish", slug: "news", path: "news", title: "News",
+            content: "<p>News.</p>", excerpt: "", fields: json!({}),
+        })
+        .await?;
+    for (id, parent, status, content) in [
+        (
+            1,
+            None,
+            "approved",
+            "First line\nsecond line\n\nNew <b>paragraph</b><script>x</script>",
+        ),
+        (2, Some(1), "approved", "A reply"),
+        (3, None, "pending", "Held for moderation"),
+    ] {
+        db::table("comments")
+            .insert(values! {
+                id: id, entry_id: 20, parent_id: parent, author_name: "Visitor", author_email: "", author_url: "",
+                content: content, status: status,
+            })
+            .await?;
+    }
+
+    app.get("/news/")
+        .await
+        .assert_ok()
+        .assert_see("<p>First line<br />\nsecond line</p>\n<p>New <b>paragraph</b></p>")
+        .assert_dont_see("<script>")
+        .assert_see(r#"<ol class="children"><li class="comment" id="comment-2">"#)
+        .assert_dont_see("Held for moderation");
+    Ok(())
+}
+
+#[laravel::test]
 async fn drafts_and_unknown_paths_are_not_found(app: Application) -> laravel::Result<()> {
     seed().await?;
 

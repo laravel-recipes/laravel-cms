@@ -453,7 +453,7 @@ const MONTHS = [
 ];
 
 /** Formats an ISO 8601 date with a PHP date format, such as WordPress's `F j, Y`. Dates are UTC. */
-function phpDate(format: string, iso: string): string {
+export function phpDate(format: string, iso: string): string {
     // Dates carry the site's offset, and show its wall-clock time.
     const offset = /([+-])(\d{2}):(\d{2})$/.exec(iso);
     const minutes = offset ? (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) : 0;

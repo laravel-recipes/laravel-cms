@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from 'react';
-import type { BlockData, CurrentEntry, Listed } from '../types';
+import type { BlockData, Comment, CurrentEntry, Listed } from '../types';
 import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Styles } from './layout';
@@ -45,6 +45,8 @@ export interface BlockContext {
     pageOf: Record<string, number>;
     /** Each paginated Query Loop's parameter and number of pages, so the renderer can draw its other pages. */
     paginated: Map<string, number>;
+    /** The comment a Comment Template is rendering, for the comment blocks inside it. */
+    comment: Comment | null;
     /** Counts IDs handed out on this page, as WordPress's wp_unique_id does, so each render is the same. */
     ids: { next: number };
 }
@@ -65,6 +67,8 @@ const emptyData: BlockData = {
     pages: [],
     authors: {},
     posts_per_page: 10,
+    comment_depth: 5,
+    comments_newest_first: false,
     categories: [],
     tags: [],
     archives: [],
@@ -109,6 +113,7 @@ export function render(
         pageOf: page.pageOf ?? {},
         paginated: page.paginated ?? new Map(),
         ids: { next: 1 },
+        comment: null,
     };
     const html = parse(content)
         .map((block) => renderBlock(block, { unrendered, styles }, context))

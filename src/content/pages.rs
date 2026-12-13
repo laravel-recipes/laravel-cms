@@ -477,18 +477,20 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
             alt: image.alt.clone(),
         });
 
-    let comments = if entry.kind == "post" {
-        comments(entry.id).await?
-    } else {
-        Vec::new()
-    };
-    let comments: Vec<_> = comments
+    let loaded = comments(entry.id).await?;
+    let comments: Vec<_> = loaded
         .iter()
         .map(|c| CommentProps {
+            id: c.id,
+            parent: c.parent_id.filter(|id| *id > 0),
             author_name: &c.author_name,
+            author_url: &c.author_url,
+            author_login: c.author_login.as_deref(),
+            by_post_author: c.user_id.is_some() && c.user_id == entry.author_id,
             date: c.created_at.map(|at| site.date(at)).unwrap_or_default(),
+            datetime: c.created_at.map(|at| site.iso8601(at)),
             // Commenters write limited HTML, which WordPress filters the same way.
-            html: format!("<p>{}</p>", ammonia::clean(&c.content).replace('\n', "<br>")),
+            html: autop(&ammonia::clean(&c.content)),
         })
         .collect();
 
@@ -578,15 +580,28 @@ struct FeaturedImage {
 
 #[derive(db::FromRow)]
 struct Comment {
+    id: i64,
+    parent_id: Option<i64>,
+    user_id: Option<i64>,
     author_name: String,
+    author_url: String,
+    author_login: Option<String>,
     content: String,
     created_at: Option<laravel::time::Timestamp>,
 }
 
+/// An approved comment, which layouts and the comment blocks thread by `parent`.
 #[derive(Serialize)]
 struct CommentProps<'a> {
+    id: i64,
+    parent: Option<i64>,
     author_name: &'a str,
+    author_url: &'a str,
+    /// The commenter's login, when they're a user of the site.
+    author_login: Option<&'a str>,
+    by_post_author: bool,
     date: String,
+    datetime: Option<String>,
     html: String,
 }
 
@@ -820,11 +835,25 @@ fn absolute(path: &str) -> String {
 
 async fn comments(entry_id: i64) -> laravel::Result<Vec<Comment>> {
     db::query!(
-        "SELECT author_name, content, created_at FROM comments
-         WHERE entry_id = {entry_id} AND status = 'approved' AND type = 'comment' ORDER BY created_at"
+        "SELECT c.id, c.parent_id, c.user_id, c.author_name, c.author_url, u.login AS author_login, c.content,
+                c.created_at
+         FROM comments c LEFT JOIN users u ON u.id = c.user_id
+         WHERE c.entry_id = {entry_id} AND c.status = 'approved' AND c.type = 'comment' ORDER BY c.created_at, c.id"
     )
     .select_as()
     .await
+}
+
+/// Text as WordPress's `wpautop` writes a comment: paragraphs at blank lines, and
+/// `<br />` at single line breaks.
+fn autop(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    Regex::new(r"\n\s*\n")
+        .unwrap()
+        .split(text.trim())
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| format!("<p>{}</p>\n", p.trim().replace('\n', "<br />\n")))
+        .collect()
 }
 
 fn gallery_ids(content: &str) -> Vec<i64> {

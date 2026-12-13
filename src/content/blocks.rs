@@ -27,6 +27,8 @@ pub struct BlockData {
     /// Authors' display names, by user ID.
     authors: BTreeMap<i64, String>,
     posts_per_page: usize,
+    comment_depth: usize,
+    comments_newest_first: bool,
     categories: Vec<TermLink>,
     tags: Vec<TermLink>,
     archives: Vec<MonthLink>,
@@ -58,6 +60,8 @@ pub struct Listed {
     categories: Vec<i64>,
     tags: Vec<i64>,
     featured: Option<Featured>,
+    /// Its approved comments.
+    comment_count: i64,
 }
 
 #[derive(Serialize)]
@@ -126,6 +130,12 @@ struct ListedRow {
     author_id: Option<i64>,
     featured_media_id: Option<i64>,
     published_at: Option<Timestamp>,
+}
+
+#[derive(db::FromRow)]
+struct CommentCount {
+    entry_id: i64,
+    count: i64,
 }
 
 #[derive(db::FromRow)]
@@ -250,6 +260,15 @@ impl BlockData {
             }
         }
         let featured: HashMap<i64, Media> = featured.into_iter().map(|m| (m.id, m)).collect();
+        let comment_counts: HashMap<i64, i64> = db::query!(
+            "SELECT entry_id, COUNT(*) AS count FROM comments WHERE status = 'approved' AND type = 'comment'
+             GROUP BY entry_id"
+        )
+        .select_as::<CommentCount>()
+        .await?
+        .into_iter()
+        .map(|row| (row.entry_id, row.count))
+        .collect();
         let mut listed: Vec<Listed> = listed
             .into_iter()
             .map(|row| Listed {
@@ -270,6 +289,7 @@ impl BlockData {
                         width: m.width,
                         height: m.height,
                     }),
+                comment_count: comment_counts.get(&row.id).copied().unwrap_or(0),
                 id: row.id,
                 parent: row.parent_id,
                 menu_order: row.menu_order,
@@ -319,6 +339,8 @@ impl BlockData {
             pages,
             authors: authors.into_iter().map(|a| (a.id, a.name)).collect(),
             posts_per_page: site.posts_per_page,
+            comment_depth: site.comment_depth,
+            comments_newest_first: site.comments_newest_first,
             categories: term_links("category", &site.category_base),
             tags: term_links("post_tag", &site.tag_base),
             archives: by_month

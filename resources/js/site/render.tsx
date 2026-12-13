@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import './blocks/core';
 import './blocks/dynamic';
 import './blocks/query';
+import './blocks/comments';
 import { listed } from './blocks/query';
 import { render } from './blocks/render';
 import Archive from './pages/Archive';
@@ -35,7 +36,8 @@ export function renderPage(request: PageRequest, data: BlockData): PageResult {
             const props = request.props;
             const Layout = entryLayouts[props.entry.template ?? ''] ?? entryLayouts[props.entry.kind] ?? Post;
             const draw = (pageOf: Record<string, number>, paginated?: Map<string, number>) => {
-                const content = render(props.content, { data, entry: props.entry, pageOf, paginated });
+                const entry = { ...props.entry, comments: props.comments };
+                const content = render(props.content, { data, entry, pageOf, paginated });
                 return { content, html: html(entryPage(Layout, props, content, data)) };
             };
             // Each other page of a paginated Query Loop is its own page, with the loop's other pages on their first.

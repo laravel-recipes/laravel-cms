@@ -187,6 +187,45 @@ main.wrap {
 .comments {
     margin-top: 48px;
 }
+.comment-list,
+.comments .children,
+.wp-block-comment-template,
+.wp-block-comment-template ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.comments .children,
+.wp-block-comment-template ol {
+    margin-left: 24px;
+    padding-left: 16px;
+    border-left: 2px solid var(--line);
+}
+.comment,
+.wp-block-comment-template li {
+    margin-top: 24px;
+}
+.comment-meta {
+    margin: 0;
+}
+.comment-meta a {
+    color: inherit;
+}
+.comment-meta time {
+    color: var(--muted);
+    font-size: 15px;
+}
+.comment.bypostauthor > .comment-meta strong::after {
+    content: ' (author)';
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 14px;
+}
+.wp-block-comment-date,
+.wp-block-comment-date a {
+    color: var(--muted);
+    font-size: 15px;
+}
 .entry-summary {
     margin-bottom: 40px;
 }
