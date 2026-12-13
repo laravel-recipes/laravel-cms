@@ -77,6 +77,9 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             quote: editor.isActive('blockquote'),
             code: editor.isActive('codeBlock'),
             image: editor.isActive('wpImage'),
+            up: editor.can().moveBlock(-1),
+            down: editor.can().moveBlock(1),
+            remove: editor.can().deleteBlock(),
         }),
     });
     const chain = () => editor.chain().focus();
@@ -138,6 +141,29 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
                 </button>
             ))}
             <ColorPicker editor={editor} />
+            {/* The current block as a whole, so these work in an image's caption too. */}
+            <div className="ml-auto flex gap-1" role="group" aria-label="Block">
+                {(
+                    [
+                        ['Move up', 'Ctrl+Shift+Alt+T', state.up, () => chain().moveBlock(-1).run()],
+                        ['Move down', 'Ctrl+Shift+Alt+Y', state.down, () => chain().moveBlock(1).run()],
+                        ['Delete block', 'Shift+Alt+Z', state.remove, () => chain().deleteBlock().run()],
+                    ] as const
+                ).map(([label, shortcut, enabled, run]) => (
+                    <button
+                        key={label}
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={run}
+                        disabled={!enabled}
+                        title={`${label} (${shortcut})`}
+                        aria-keyshortcuts={shortcut}
+                        className="rounded-sm px-2 py-1 text-xs text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18] disabled:opacity-40"
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
         </div>
     );
 }

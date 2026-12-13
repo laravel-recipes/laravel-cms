@@ -5,7 +5,8 @@
  */
 
 import { Extension, type JSONContent, Mark, Node, mergeAttributes } from '@tiptap/core';
-import type { EditorState } from '@tiptap/pm/state';
+import type { Node as PmNode } from '@tiptap/pm/model';
+import { type EditorState, NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
@@ -159,9 +160,44 @@ declare module '@tiptap/core' {
         inserter: {
             /** Adds a block after the current one, or in place of it when it's an empty paragraph. */
             insertBlock: (content: JSONContent) => ReturnType;
+            /** Swaps the current block with the one before (-1) or after (1) it. */
+            moveBlock: (direction: -1 | 1) => ReturnType;
+            /** Removes the current block. */
+            deleteBlock: () => ReturnType;
         };
     }
 }
+
+/** The top-level block holding the selection: a selected block, or the one the cursor is in. */
+export function currentBlock({ selection, doc }: EditorState): { index: number; pos: number } | null {
+    const { $from } = selection;
+    if ($from.depth > 0) return { index: $from.index(0), pos: $from.before(1) };
+    return selection instanceof NodeSelection && selection.node.isBlock && doc.childCount > 0
+        ? { index: $from.index(0), pos: $from.pos }
+        : null;
+}
+
+type Gaps = { before?: string; after?: string };
+
+/**
+ * A block with the saved text around it changed. That text belongs to its place
+ * in the content, not to the block, so it stays put when blocks move or go. A
+ * new block has nowhere to keep it, and gets WordPress's blank line.
+ */
+function withGaps(node: PmNode, gaps: Gaps): PmNode {
+    const wp = node.attrs.wp as (Gaps & object) | null;
+    if (!wp) return node;
+    const next: Record<string, unknown> = { ...wp };
+    for (const key of ['before', 'after'] as const) {
+        if (key in gaps) {
+            if (gaps[key] === undefined) delete next[key];
+            else next[key] = gaps[key];
+        }
+    }
+    return node.type.create({ ...node.attrs, wp: next }, node.content, node.marks);
+}
+
+const gapBefore = (node: PmNode) => (node.attrs.wp as Gaps | null)?.before;
 
 const Inserter = Extension.create({
     name: 'inserter',
@@ -181,6 +217,64 @@ const Inserter = Extension.create({
                     const empty = block.type.name === 'paragraph' && block.content.size === 0;
                     return commands.insertContentAt(empty ? range : range.to, content);
                 },
+            moveBlock:
+                (direction) =>
+                ({ state, tr, dispatch }) => {
+                    const at = currentBlock(state);
+                    const other = at ? at.index + direction : -1;
+                    if (!at || other < 0 || other >= state.doc.childCount) return false;
+                    if (dispatch) {
+                        const [first, second] = direction < 0 ? [other, at.index] : [at.index, other];
+                        const a = state.doc.child(first);
+                        const b = state.doc.child(second);
+                        const from = direction < 0 ? at.pos - a.nodeSize : at.pos;
+                        tr.replaceWith(from, from + a.nodeSize + b.nodeSize, [
+                            withGaps(b, { before: gapBefore(a) }),
+                            withGaps(a, { before: gapBefore(b) }),
+                        ]);
+                        const moved = direction < 0 ? from : from + b.nodeSize;
+                        tr.setSelection(
+                            state.selection instanceof NodeSelection
+                                ? NodeSelection.create(tr.doc, moved)
+                                : TextSelection.near(tr.doc.resolve(moved + state.selection.from - at.pos)),
+                        ).scrollIntoView();
+                    }
+                    return true;
+                },
+            deleteBlock:
+                () =>
+                ({ state, tr, dispatch }) => {
+                    const at = currentBlock(state);
+                    if (!at) return false;
+                    if (dispatch) {
+                        const { doc } = state;
+                        const node = doc.child(at.index);
+                        const end = at.pos + node.nodeSize;
+                        const next = doc.maybeChild(at.index + 1);
+                        const previous = doc.maybeChild(at.index - 1);
+                        const after = (node.attrs.wp as Gaps | null)?.after;
+                        if (next) {
+                            tr.replaceWith(at.pos, end + next.nodeSize, withGaps(next, { before: gapBefore(node) }));
+                        } else if (previous) {
+                            const start = at.pos - previous.nodeSize;
+                            tr.replaceWith(start, end, after === undefined ? previous : withGaps(previous, { after }));
+                        } else {
+                            tr.replaceWith(0, doc.content.size, state.schema.nodes.paragraph.create());
+                        }
+                        tr.setSelection(
+                            Selection.near(tr.doc.resolve(Math.min(at.pos, tr.doc.content.size))),
+                        ).scrollIntoView();
+                    }
+                    return true;
+                },
+        };
+    },
+    addKeyboardShortcuts() {
+        // WordPress's shortcuts for these.
+        return {
+            'Mod-Shift-Alt-t': () => this.editor.commands.moveBlock(-1),
+            'Mod-Shift-Alt-y': () => this.editor.commands.moveBlock(1),
+            'Shift-Alt-z': () => this.editor.commands.deleteBlock(),
         };
     },
 });

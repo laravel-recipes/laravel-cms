@@ -242,3 +242,47 @@ test('underline and text and highlight colors open as editable and save as WordP
         class: 'has-inline-color has-vivid-cyan-blue-color',
     });
 });
+
+test('moving and deleting blocks keeps every other block and the text between blocks in place', () => {
+    const p = (text: string) => `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->`;
+    const list =
+        '<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>Item</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->';
+    const gallery = '<!-- wp:gallery {"ids":[1]} -->\n<figure class="wp-block-gallery"></figure>\n<!-- /wp:gallery -->';
+    // Only one blank line between the list and the gallery, and a newline at the end, as some sites have.
+    const content = `${p('One')}\n\n${list}\n${gallery}\n\n${p('Two')}\n`;
+    const editor = new Editor({ extensions, content: toDocument(content, schema) });
+    const cursorIn = (text: string) => {
+        let found = 0;
+        editor.state.doc.descendants((node, pos) => {
+            if (!found && node.isText && node.text === text) found = pos + 1;
+        });
+        editor.commands.setTextSelection(found);
+    };
+
+    // From inside the list item, the whole list moves above the first paragraph.
+    cursorIn('Item');
+    expect(editor.commands.moveBlock(-1)).toBe(true);
+    expect(editor.commands.moveBlock(-1)).toBe(false);
+    expect(editor.state.selection.$from.parent.textContent).toBe('Item');
+    expect(toContent(editor.state.doc)).toBe(`${list}\n\n${p('One')}\n${gallery}\n\n${p('Two')}\n`);
+
+    // The selected locked block moves down past the last paragraph.
+    editor.commands.setNodeSelection(editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize);
+    expect(editor.commands.moveBlock(1)).toBe(true);
+    expect(toContent(editor.state.doc)).toBe(`${list}\n\n${p('One')}\n${p('Two')}\n\n${gallery}\n`);
+
+    // Deleting the first and the last block keeps the content's start and end.
+    cursorIn('Item');
+    editor.commands.deleteBlock();
+    expect(editor.state.selection.$from.parent.textContent).toBe('One');
+    editor.commands.setNodeSelection(editor.state.doc.content.size - editor.state.doc.lastChild!.nodeSize);
+    editor.commands.deleteBlock();
+    expect(toContent(editor.state.doc)).toBe(`${p('One')}\n${p('Two')}\n`);
+
+    // Deleting everything leaves an empty paragraph to type in.
+    editor.commands.deleteBlock();
+    editor.commands.deleteBlock();
+    expect(editor.state.doc.childCount).toBe(1);
+    expect(toContent(editor.state.doc)).toBe('');
+    editor.destroy();
+});
