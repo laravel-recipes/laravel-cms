@@ -8,10 +8,10 @@ import {
     useEditor,
     useEditorState,
 } from '@tiptap/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { toContent, toDocument } from './blocks';
-import { Image, Locked, colorMark, colorsOf, extensions, insertable, slashQuery } from './extensions';
+import { Image, Locked, colorMark, colorsOf, currentBlock, extensions, insertable, slashQuery } from './extensions';
 
 /**
  * The MIT block editor: edits paragraphs, headings, lists, quotes, separators,
@@ -44,25 +44,29 @@ export default function Editor({
         onUpdate: ({ editor }) => onChange(toContent(editor.state.doc)),
         editorProps: {
             handleKeyDown: (_, event) => slashKeys.current(event),
-            attributes: { class: 'editor-content min-h-[24rem] px-6 py-5 focus:outline-none', 'aria-label': 'Content' },
+            attributes: {
+                class: 'editor-content min-h-[24rem] px-6 pt-12 pb-5 focus:outline-none',
+                'aria-label': 'Content',
+            },
         },
     });
     return (
         <div className="rounded-sm border border-[#19140035] bg-white">
             {editor && <Toolbar editor={editor} canUpload={canUpload} />}
-            <EditorContent editor={editor} />
+            <div className="relative">
+                <EditorContent editor={editor} />
+                {editor && <BlockToolbar editor={editor} />}
+            </div>
             {editor && <SlashInserter editor={editor} canUpload={canUpload} keys={slashKeys} />}
         </div>
     );
 }
 
+/** Text formatting for the selection, and the inserter. The current block's own controls float above it. */
 function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boolean }) {
     const state = useEditorState({
         editor,
         selector: ({ editor }) => ({
-            paragraph: editor.isActive('paragraph'),
-            h2: editor.isActive('heading', { level: 2 }),
-            h3: editor.isActive('heading', { level: 3 }),
             bold: editor.isActive('bold'),
             italic: editor.isActive('italic'),
             link: editor.isActive('link'),
@@ -72,14 +76,6 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             sub: editor.isActive('sub'),
             sup: editor.isActive('sup'),
             kbd: editor.isActive('kbd'),
-            bullets: editor.isActive('bulletList'),
-            numbers: editor.isActive('orderedList'),
-            quote: editor.isActive('blockquote'),
-            code: editor.isActive('codeBlock'),
-            image: editor.isActive('wpImage'),
-            up: editor.can().moveBlock(-1),
-            down: editor.can().moveBlock(1),
-            remove: editor.can().deleteBlock(),
         }),
     });
     const chain = () => editor.chain().focus();
@@ -89,22 +85,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         if (href === '') chain().unsetLink().run();
         else chain().extendMarkRange('link').setLink({ href }).run();
     };
-    // WordPress's text formats, the only buttons that apply inside an image's caption.
-    const formats = [
-        'Bold',
-        'Italic',
-        'Link',
-        'Underline',
-        'Strikethrough',
-        'Inline code',
-        'Subscript',
-        'Superscript',
-        'Keyboard input',
-    ];
     const buttons: [string, boolean, () => void][] = [
-        ['Paragraph', state.paragraph, () => chain().setParagraph().run()],
-        ['H2', state.h2, () => chain().toggleHeading({ level: 2 }).run()],
-        ['H3', state.h3, () => chain().toggleHeading({ level: 3 }).run()],
         ['Bold', state.bold, () => chain().toggleBold().run()],
         ['Italic', state.italic, () => chain().toggleItalic().run()],
         ['Link', state.link, link],
@@ -114,10 +95,6 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         ['Subscript', state.sub, () => chain().toggleMark('sub').run()],
         ['Superscript', state.sup, () => chain().toggleMark('sup').run()],
         ['Keyboard input', state.kbd, () => chain().toggleMark('kbd').run()],
-        ['List', state.bullets, () => chain().toggleBulletList().run()],
-        ['Numbered', state.numbers, () => chain().toggleOrderedList().run()],
-        ['Quote', state.quote, () => chain().toggleBlockquote().run()],
-        ['Code', state.code, () => chain().toggleCodeBlock().run()],
     ];
     return (
         <div
@@ -127,43 +104,154 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         >
             <BlockInserter editor={editor} canUpload={canUpload} />
             {buttons.map(([label, active, run]) => (
-                <button
-                    key={label}
-                    type="button"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={run}
-                    // Block changes in a caption would undo the image.
-                    disabled={state.image && !formats.includes(label)}
-                    aria-pressed={active}
-                    className={`rounded-sm px-2 py-1 text-xs ${active ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'} disabled:opacity-40`}
-                >
-                    {label}
-                </button>
+                <ToolbarButton key={label} label={label} active={active} onClick={run} />
             ))}
             <ColorPicker editor={editor} />
-            {/* The current block as a whole, so these work in an image's caption too. */}
-            <div className="ml-auto flex gap-1" role="group" aria-label="Block">
-                {(
-                    [
-                        ['Move up', 'Ctrl+Shift+Alt+T', state.up, () => chain().moveBlock(-1).run()],
-                        ['Move down', 'Ctrl+Shift+Alt+Y', state.down, () => chain().moveBlock(1).run()],
-                        ['Delete block', 'Shift+Alt+Z', state.remove, () => chain().deleteBlock().run()],
-                    ] as const
-                ).map(([label, shortcut, enabled, run]) => (
-                    <button
-                        key={label}
-                        type="button"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={run}
-                        disabled={!enabled}
-                        title={`${label} (${shortcut})`}
-                        aria-keyshortcuts={shortcut}
-                        className="rounded-sm px-2 py-1 text-xs text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18] disabled:opacity-40"
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
+        </div>
+    );
+}
+
+function ToolbarButton({
+    label,
+    active = false,
+    disabled = false,
+    shortcut,
+    onClick,
+}: {
+    label: string;
+    active?: boolean;
+    disabled?: boolean;
+    shortcut?: string;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onClick}
+            disabled={disabled}
+            aria-pressed={active}
+            title={shortcut ? `${label} (${shortcut})` : undefined}
+            aria-keyshortcuts={shortcut}
+            className={`rounded-sm px-2 py-1 text-xs ${active ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'} disabled:opacity-40`}
+        >
+            {label}
+        </button>
+    );
+}
+
+/**
+ * WordPress's block toolbar: the current block's type, moving and removing it,
+ * floating above the block while the editor has focus. It acts on the whole
+ * top-level block, so it works in an image's caption and on a selected locked block.
+ */
+function BlockToolbar({ editor }: { editor: TiptapEditor }) {
+    const state = useEditorState({
+        editor,
+        selector: ({ editor }) => {
+            const at = editor.isFocused ? currentBlock(editor.state) : null;
+            const node = at ? editor.state.doc.child(at.index) : null;
+            return {
+                pos: at?.pos ?? null,
+                // Its type changes only for text blocks; an image, separator or locked block keeps its own.
+                text: Boolean(
+                    node &&
+                    ['paragraph', 'heading', 'bulletList', 'orderedList', 'blockquote', 'codeBlock'].includes(
+                        node.type.name,
+                    ),
+                ),
+                paragraph:
+                    editor.isActive('paragraph') &&
+                    !editor.isActive('bulletList') &&
+                    !editor.isActive('orderedList') &&
+                    !editor.isActive('blockquote'),
+                h2: editor.isActive('heading', { level: 2 }),
+                h3: editor.isActive('heading', { level: 3 }),
+                bullets: editor.isActive('bulletList'),
+                numbers: editor.isActive('orderedList'),
+                quote: editor.isActive('blockquote'),
+                code: editor.isActive('codeBlock'),
+                up: editor.can().moveBlock(-1),
+                down: editor.can().moveBlock(1),
+                remove: editor.can().deleteBlock(),
+            };
+        },
+    });
+    const bar = useRef<HTMLDivElement>(null);
+    const [top, setTop] = useState<number | null>(null);
+    // Layout that moves the block without an edit, such as an image loading or the window resizing.
+    const [, relayout] = useState(0);
+    useEffect(() => {
+        const update = () => relayout((n) => n + 1);
+        const observer = new ResizeObserver(update);
+        observer.observe(editor.view.dom);
+        // Scrolling pins it under the sticky formatting toolbar.
+        window.addEventListener('scroll', update, { passive: true });
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('scroll', update);
+        };
+    }, [editor]);
+    useLayoutEffect(() => {
+        const block = state.pos === null ? null : (editor.view.nodeDOM(state.pos) as HTMLElement | null);
+        const parent = bar.current?.offsetParent;
+        if (!block || !parent || !bar.current) return setTop(null);
+        const area = parent.getBoundingClientRect();
+        const rect = block.getBoundingClientRect();
+        const height = bar.current.offsetHeight;
+        // The formatting toolbar sticks to the top of the window; stay below it, but within the block.
+        const sticky = parent.previousElementSibling?.getBoundingClientRect().bottom ?? area.top;
+        const pinned = Math.min(sticky + 6, rect.bottom - height) - area.top;
+        setTop(Math.max(rect.top - area.top - height - 6, pinned, 0));
+    });
+
+    if (state.pos === null) return null;
+    const chain = () => editor.chain().focus();
+    const types: [string, boolean, () => void][] = [
+        ['Paragraph', state.paragraph, () => chain().setParagraph().run()],
+        ['H2', state.h2, () => chain().toggleHeading({ level: 2 }).run()],
+        ['H3', state.h3, () => chain().toggleHeading({ level: 3 }).run()],
+        ['List', state.bullets, () => chain().toggleBulletList().run()],
+        ['Numbered', state.numbers, () => chain().toggleOrderedList().run()],
+        ['Quote', state.quote, () => chain().toggleBlockquote().run()],
+        ['Code', state.code, () => chain().toggleCodeBlock().run()],
+    ];
+    const divider = <span className="mx-1 w-px self-stretch bg-[#19140035]" aria-hidden />;
+    return (
+        <div
+            ref={bar}
+            role="toolbar"
+            aria-label="Block tools"
+            style={{ top: top ?? 0, visibility: top === null ? 'hidden' : undefined }}
+            className="absolute left-4 z-10 flex gap-1 rounded-sm border border-[#1b1b18] bg-white px-1 py-1 shadow-sm"
+        >
+            {state.text && (
+                <>
+                    {types.map(([label, active, run]) => (
+                        <ToolbarButton key={label} label={label} active={active} onClick={run} />
+                    ))}
+                    {divider}
+                </>
+            )}
+            <ToolbarButton
+                label="Move up"
+                shortcut="Ctrl+Shift+Alt+T"
+                disabled={!state.up}
+                onClick={() => chain().moveBlock(-1).run()}
+            />
+            <ToolbarButton
+                label="Move down"
+                shortcut="Ctrl+Shift+Alt+Y"
+                disabled={!state.down}
+                onClick={() => chain().moveBlock(1).run()}
+            />
+            {divider}
+            <ToolbarButton
+                label="Delete block"
+                shortcut="Shift+Alt+Z"
+                disabled={!state.remove}
+                onClick={() => chain().deleteBlock().run()}
+            />
         </div>
     );
 }
