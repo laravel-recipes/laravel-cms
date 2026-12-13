@@ -35,7 +35,11 @@ pub async fn media_copy(
                 .filter(col("key").eq("home"))
                 .get()
                 .await?;
-            let home = home.first().and_then(|s| s.value.as_str()).unwrap_or_default().to_owned();
+            let home = home
+                .first()
+                .and_then(|s| s.value.as_str())
+                .unwrap_or_default()
+                .to_owned();
             if home.is_empty() {
                 console.error("WordPress's home address isn't imported; pass --from");
                 return Ok(());
