@@ -25,3 +25,12 @@ pub fn report(refresh: &Refresh, console: &mut Console) {
         console.line(format!("  removed {path}"));
     }
 }
+
+/// Purge the pages still waiting for it from Laravel Cloud's edge cache, such as
+/// ones held back because the same purge went out less than a minute ago.
+#[command("pages:purge")]
+pub async fn pages_purge(console: &mut Console) -> laravel::Result<()> {
+    pages::purge_pending().await?;
+    console.success("Sent the pending edge cache purges");
+    Ok(())
+}

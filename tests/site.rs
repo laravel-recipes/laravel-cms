@@ -528,5 +528,23 @@ async fn changed_pages_are_purged_from_the_edge_until_a_purge_succeeds(app: Appl
     cloud.assert_sent_count(5);
     app.command("pages:render").await.assert_successful();
     cloud.assert_sent_count(5);
+
+    // Cloud drops a repeat of the same purge within a minute while answering 200,
+    // so a page changed again that soon waits for the minute to pass.
+    db::table("entries")
+        .filter(db::col("id").eq(5))
+        .update(values! { title: "About us" })
+        .await?;
+    app.command("pages:render").await.assert_successful();
+    cloud.assert_sent_count(5);
+    app.command("pages:purge").await.assert_successful();
+    cloud.assert_sent_count(5);
+    app.travel(70.seconds());
+    app.command("pages:purge").await.assert_successful();
+    cloud.assert_sent_count(6);
+    cloud.assert_sent(purged("prefix", "/about/"));
+    // Sent once is enough.
+    app.command("pages:purge").await.assert_successful();
+    cloud.assert_sent_count(6);
     Ok(())
 }

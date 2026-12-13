@@ -175,8 +175,19 @@ struct PendingPurge {
     path: String,
 }
 
-/// Purges every pending path from Cloud's edge cache, keeping the ones that fail
-/// for the next refresh.
+/// Laravel Cloud answers a repeat of the same purge within about a minute with
+/// 200 and then drops it, so a page changed twice in that time would stay stale.
+/// A purge is sent again only after this many seconds.
+const REPEAT_PURGE_AFTER: i64 = 65;
+
+/// Purges the pages still waiting for it, such as ones held back because the same
+/// purge went out less than a minute ago. The schedule runs it every minute.
+pub async fn purge_pending() -> laravel::Result<()> {
+    purge(&laravel::config().section::<Cloud>().clone()).await
+}
+
+/// Purges every pending path from Cloud's edge cache. A path whose purge failed,
+/// or went out less than a minute ago, stays pending for the next try.
 async fn purge(cloud: &Cloud) -> laravel::Result<()> {
     let (Some(token), Some(environment)) = (&cloud.token, &cloud.environment) else {
         return Ok(());
@@ -192,8 +203,8 @@ async fn purge(cloud: &Cloud) -> laravel::Result<()> {
         cloud.api_url.trim_end_matches('/')
     );
 
-    let requests: Vec<(serde_json::Value, Vec<String>)> = if pending.len() > PURGE_EVERYTHING_ABOVE {
-        vec![(serde_json::json!({}), pending)]
+    let requests: Vec<(Value, Vec<String>)> = if pending.len() > PURGE_EVERYTHING_ABOVE {
+        vec![(json!({}), pending)]
     } else {
         pending
             .into_iter()
@@ -201,9 +212,9 @@ async fn purge(cloud: &Cloud) -> laravel::Result<()> {
                 // A prefix also clears the page's query-string copies, such as
                 // `/about/?utm_source=news`. For `/` it would clear the whole site.
                 let body = if path == "/" {
-                    serde_json::json!({ "path": path })
+                    json!({ "path": path })
                 } else {
-                    serde_json::json!({ "prefix": path })
+                    json!({ "prefix": path })
                 };
                 (body, vec![path])
             })
@@ -211,23 +222,40 @@ async fn purge(cloud: &Cloud) -> laravel::Result<()> {
     };
 
     for (body, paths) in requests {
-        let response = client::post(&url).token(token).json(body).await;
-        match response {
-            Ok(response) if response.successful() => {
-                for path in &paths {
-                    db::table("page_purges")
-                        .filter(db::col("path").eq(path.as_str()))
-                        .delete()
-                        .await?;
-                }
-            }
+        // Cloud drops a repeat of the same request body, so that's what is timed.
+        let key = format!("edge-purge:{}", hex::encode(Sha256::digest(body.to_string())));
+        let now = laravel::now().timestamp().as_second();
+        let sent: Option<i64> = laravel::cache::get(&key).await?;
+        if sent.is_some_and(|at| now - at < REPEAT_PURGE_AFTER) {
+            continue;
+        }
+        // The paths leave the queue before the request, so a change while it's in
+        // flight queues them again instead of being cleared by its success.
+        for path in &paths {
+            db::table("page_purges")
+                .filter(db::col("path").eq(path.as_str()))
+                .delete()
+                .await?;
+        }
+        let succeeded = match client::post(&url).token(token).json(body).await {
+            Ok(response) if response.successful() => true,
             Ok(response) => {
                 tracing::warn!(
                     status = response.status().as_u16(),
                     "Laravel Cloud refused an edge cache purge"
                 );
+                false
             }
-            Err(error) => tracing::warn!(%error, "couldn't reach Laravel Cloud to purge its edge cache"),
+            Err(error) => {
+                tracing::warn!(%error, "couldn't reach Laravel Cloud to purge its edge cache");
+                false
+            }
+        };
+        if succeeded {
+            laravel::cache::put(&key, now, 10.minutes()).await?;
+        } else {
+            let rows: Vec<_> = paths.iter().map(|path| values! { path: path.as_str() }).collect();
+            db::table("page_purges").upsert(rows, ["path"], ["path"]).await?;
         }
     }
     Ok(())
