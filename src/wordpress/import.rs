@@ -219,6 +219,18 @@ async fn import_settings(options: &HashMap<String, String>, report: &mut Report)
             rows.push(values! { key: key, value: Value::from(value) });
         }
     }
+    // The block editor's palette, which only the companion plugin can see; without it the site keeps WordPress's default.
+    if let Some(palette) = options
+        .get("color_palette")
+        .and_then(|palette| serde_json::from_str::<Value>(palette).ok())
+        .filter(Value::is_array)
+    {
+        rows.push(values! { key: "color_palette", value: palette });
+    } else {
+        report.notes.push(
+            "The theme's color palette needs the companion plugin; pages style WordPress's default palette".to_owned(),
+        );
+    }
     report.imported.insert("settings", rows.len());
     if !rows.is_empty() {
         db::table("settings").upsert(rows, ["key"], ["value"]).await?;

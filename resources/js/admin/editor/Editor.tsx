@@ -10,6 +10,7 @@ import {
 } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
+import { type PaletteColor, paletteCss } from '../../site/palette';
 import { toContent, toDocument } from './blocks';
 import { Image, Locked, colorMark, colorsOf, currentBlock, extensions, insertable, slashQuery } from './extensions';
 
@@ -22,11 +23,14 @@ export default function Editor({
     content,
     entry,
     canUpload,
+    palette,
     onChange,
 }: {
     content: string;
     entry: number;
     canUpload: boolean;
+    /** The site's palette, which the color picker offers and the content's palette classes show. */
+    palette: PaletteColor[];
     onChange: (content: string) => void;
 }) {
     // The slash menu's keys, while it's open: it sees them before the editor does.
@@ -52,7 +56,8 @@ export default function Editor({
     });
     return (
         <div className="rounded-sm border border-[#19140035] bg-white">
-            {editor && <Toolbar editor={editor} canUpload={canUpload} />}
+            {palette.length > 0 && <style dangerouslySetInnerHTML={{ __html: paletteCss(palette) }} />}
+            {editor && <Toolbar editor={editor} canUpload={canUpload} palette={palette} />}
             <div className="relative">
                 <EditorContent editor={editor} />
                 {editor && <BlockToolbar editor={editor} />}
@@ -63,7 +68,15 @@ export default function Editor({
 }
 
 /** Text formatting for the selection, and the inserter. The current block's own controls float above it. */
-function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boolean }) {
+function Toolbar({
+    editor,
+    canUpload,
+    palette,
+}: {
+    editor: TiptapEditor;
+    canUpload: boolean;
+    palette: PaletteColor[];
+}) {
     const state = useEditorState({
         editor,
         selector: ({ editor }) => ({
@@ -98,7 +111,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
     ];
     return (
         <div
-            className="sticky top-0 z-10 flex flex-wrap gap-1 border-b border-[#19140035] bg-white px-3 py-2"
+            className="sticky top-0 z-20 flex flex-wrap gap-1 border-b border-[#19140035] bg-white px-3 py-2"
             role="toolbar"
             aria-label="Formatting"
         >
@@ -106,7 +119,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             {buttons.map(([label, active, run]) => (
                 <ToolbarButton key={label} label={label} active={active} onClick={run} />
             ))}
-            <ColorPicker editor={editor} />
+            <ColorPicker editor={editor} palette={palette} />
         </div>
     );
 }
@@ -392,11 +405,11 @@ function gapAt(editor: TiptapEditor, area: HTMLElement, y: number) {
 }
 
 /**
- * WordPress's text and highlight color for the selected text. Colors picked here
- * are written into the style, since public pages carry no theme palette; a
- * palette color the text already has stays until a new text color replaces it.
+ * WordPress's text and highlight color for the selected text, from the site's
+ * palette or a custom value. As in WordPress, a palette text color is written as
+ * its `has-*-color` class, so it follows the palette, and a highlight as its value.
  */
-function ColorPicker({ editor }: { editor: TiptapEditor }) {
+function ColorPicker({ editor, palette }: { editor: TiptapEditor; palette: PaletteColor[] }) {
     const [open, setOpen] = useState(false);
     const panel = useRef<HTMLDivElement>(null);
     const current = useEditorState({
@@ -425,7 +438,26 @@ function ColorPicker({ editor }: { editor: TiptapEditor }) {
     };
     const swatch = (value: string | null) => (value && /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000');
     const colored = Boolean(current.color || current.slug || current.background);
-    const field = 'flex items-center justify-between gap-3 py-1 text-sm';
+    const field = 'flex items-center justify-between gap-3 py-1 text-xs text-[#706f6c]';
+    const offered = palette.filter((color) => !color.hidden);
+    const swatches = (label: string, chosen: (color: PaletteColor) => boolean, pick: (color: PaletteColor) => void) =>
+        offered.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label={`${label}s`}>
+                {offered.map((color) => (
+                    <button
+                        key={color.slug}
+                        type="button"
+                        title={color.name}
+                        aria-label={`${label}: ${color.name}`}
+                        aria-pressed={chosen(color)}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => pick(color)}
+                        style={{ background: color.color }}
+                        className={`h-6 w-6 rounded-full border border-[#19140035] ${chosen(color) ? 'ring-2 ring-[#1b1b18] ring-offset-1' : ''}`}
+                    />
+                ))}
+            </div>
+        );
 
     return (
         <div ref={panel} className="relative">
@@ -444,21 +476,39 @@ function ColorPicker({ editor }: { editor: TiptapEditor }) {
                 <div
                     role="dialog"
                     aria-label="Color"
-                    className="absolute top-full right-0 z-20 mt-1 w-56 rounded-sm border border-[#19140035] bg-white p-3 shadow-lg"
+                    className="absolute top-full right-0 z-20 mt-1 w-64 rounded-sm border border-[#19140035] bg-white p-3 shadow-lg"
                 >
+                    <p className="text-sm">Text</p>
+                    {swatches(
+                        'Text color',
+                        (color) => current.slug === color.slug,
+                        (color) => apply({ ...current, color: null, slug: color.slug }),
+                    )}
+                    {current.slug && !offered.some((color) => color.slug === current.slug) && (
+                        <p className="mt-1 text-xs text-[#706f6c]">
+                            Theme color “{current.slug}”, not in this site's palette
+                        </p>
+                    )}
                     <label className={field}>
-                        Text
+                        Custom
                         <input
                             type="color"
+                            aria-label="Custom text color"
                             value={swatch(current.color)}
                             onChange={(event) => apply({ ...current, color: event.target.value, slug: null })}
                         />
                     </label>
-                    {current.slug && <p className="text-xs text-[#706f6c]">Theme color: {current.slug}</p>}
+                    <p className="mt-2 border-t border-[#19140035] pt-2 text-sm">Highlight</p>
+                    {swatches(
+                        'Highlight color',
+                        (color) => current.background?.toLowerCase() === color.color.toLowerCase(),
+                        (color) => apply({ ...current, background: color.color }),
+                    )}
                     <label className={field}>
-                        Highlight
+                        Custom
                         <input
                             type="color"
+                            aria-label="Custom highlight color"
                             value={swatch(current.background)}
                             onChange={(event) => apply({ ...current, background: event.target.value })}
                         />

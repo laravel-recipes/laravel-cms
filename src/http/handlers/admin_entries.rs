@@ -192,6 +192,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             }),
             "statuses" => labels(&statuses),
             "locked" => locked(),
+            "palette" => site.palette.clone(),
             "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
         },
     ))

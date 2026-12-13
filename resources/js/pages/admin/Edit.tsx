@@ -1,4 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react';
+import type { PaletteColor } from '../../site/palette';
 import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
 import Editor from '../../admin/editor/Editor';
 import { MediaPicker } from '../../admin/media';
@@ -33,12 +34,13 @@ interface Props {
     locked: string | null;
     /** Whether this user may open the media library, as WordPress's `upload_files`. */
     can_upload: boolean;
+    palette: PaletteColor[];
 }
 
 type Featured = { id: number; url: string; alt: string };
 
 /** WordPress's edit screen: the title and editor in the middle, and Publish in the sidebar. */
-export default function Edit({ entry, categories, seo_defaults, statuses, locked, can_upload }: Props) {
+export default function Edit({ entry, categories, seo_defaults, statuses, locked, can_upload, palette }: Props) {
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
     const [featured, setFeatured] = useState<Featured | null>(entry.featured);
     const [picking, setPicking] = useState(false);
@@ -79,6 +81,7 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
                         content={entry.content}
                         entry={entry.id}
                         canUpload={can_upload}
+                        palette={palette}
                         onChange={(content) => form.setData('content', content)}
                     />
                 </div>

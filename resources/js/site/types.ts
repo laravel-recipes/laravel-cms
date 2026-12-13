@@ -1,3 +1,4 @@
+import type { PaletteColor } from './palette';
 /** What the CMS sends the renderer for each public page. */
 
 export interface MenuItem {
@@ -10,6 +11,7 @@ export interface Site {
     name: string;
     tagline: string;
     menu: MenuItem[];
+    palette: PaletteColor[];
 }
 
 export interface Head {

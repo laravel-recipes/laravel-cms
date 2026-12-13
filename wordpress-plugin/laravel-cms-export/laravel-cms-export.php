@@ -51,6 +51,28 @@ add_action( 'rest_api_init', function () {
 				$options['wpseo_titles'] = serialize( $titles );
 			}
 
+			// The color palette: WordPress's own, then the theme's and the user's, a later
+			// origin replacing a slug. WordPress styles its own colors' classes even when the
+			// theme hides them from the editor, so they're kept, marked hidden.
+			if ( function_exists( 'wp_get_global_settings' ) ) {
+				$origins = (array) wp_get_global_settings( array( 'color', 'palette' ) );
+				$hidden  = false === wp_get_global_settings( array( 'color', 'defaultPalette' ) );
+				$palette = array();
+				foreach ( array( 'default', 'theme', 'custom' ) as $origin ) {
+					foreach ( (array) ( $origins[ $origin ] ?? array() ) as $color ) {
+						if ( isset( $color['slug'], $color['color'] ) ) {
+							$palette[ $color['slug'] ] = array(
+								'slug'   => $color['slug'],
+								'name'   => $color['name'] ?? $color['slug'],
+								'color'  => $color['color'],
+								'hidden' => 'default' === $origin && $hidden,
+							);
+						}
+					}
+				}
+				$options['color_palette'] = wp_json_encode( array_values( $palette ) );
+			}
+
 			// Plugins' types the REST API doesn't show, such as Contact Form 7's
 			// forms, with how many posts each has, so the import report can list them.
 			$hidden_types = array();

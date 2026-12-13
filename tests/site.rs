@@ -548,3 +548,36 @@ async fn changed_pages_are_purged_from_the_edge_until_a_purge_succeeds(app: Appl
     cloud.assert_sent_count(6);
     Ok(())
 }
+
+#[laravel::test]
+async fn pages_style_the_palette_classes_content_uses(app: Application) -> laravel::Result<()> {
+    seed().await?;
+    // Without an imported palette, WordPress's default one.
+    app.get("/about/")
+        .await
+        .assert_ok()
+        .assert_see("--wp--preset--color--vivid-red: #cf2e2e;")
+        .assert_see(".has-vivid-red-color{color: var(--wp--preset--color--vivid-red) !important;}");
+
+    // The theme's palette replaces it, and a color that would break out of the stylesheet is left out.
+    let palette = json!([
+        { "slug": "accent", "name": "Accent", "color": "#d8613c" },
+        { "slug": "base", "name": "Base", "color": "var(--wp--preset--color--white)" },
+        { "slug": "evil", "name": "Evil", "color": "red}</style><script>alert(1)</script>" },
+        { "slug": "bad slug", "name": "Bad", "color": "#000" },
+    ]);
+    db::table("settings")
+        .insert(values! { key: "color_palette", value: palette })
+        .await?;
+    db::table("pages").delete().await?;
+    app.get("/about/")
+        .await
+        .assert_ok()
+        .assert_see("--wp--preset--color--accent: #d8613c;")
+        .assert_see(".has-accent-background-color{background-color: var(--wp--preset--color--accent) !important;}")
+        .assert_see("--wp--preset--color--base: var(--wp--preset--color--white);")
+        .assert_dont_see("vivid-red")
+        .assert_dont_see("evil")
+        .assert_dont_see("bad slug");
+    Ok(())
+}

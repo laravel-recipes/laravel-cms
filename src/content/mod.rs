@@ -214,12 +214,67 @@ pub struct MenuItem {
     pub children: Vec<MenuItem>,
 }
 
+/// A color in the site's palette: `has-{slug}-color` in content shows it.
+#[derive(Clone, Serialize, serde::Deserialize)]
+pub struct PaletteColor {
+    pub slug: String,
+    pub name: String,
+    pub color: String,
+    /// WordPress's own colors when the theme hides them from the editor; their classes still work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+}
+
+/// The imported palette, or WordPress's default one. Colors whose slug or value
+/// couldn't be written safely into a stylesheet are left out.
+fn palette(imported: Option<&Value>) -> Vec<PaletteColor> {
+    let colors: Vec<PaletteColor> = match imported {
+        Some(value) => serde_json::from_value(value.clone()).unwrap_or_default(),
+        None => DEFAULT_PALETTE
+            .iter()
+            .map(|(slug, name, color)| PaletteColor {
+                slug: (*slug).to_owned(),
+                name: (*name).to_owned(),
+                color: (*color).to_owned(),
+                hidden: false,
+            })
+            .collect(),
+    };
+    colors
+        .into_iter()
+        .filter(|c| {
+            !c.slug.is_empty()
+                && c.slug.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+                && !c.color.is_empty()
+                && !c.color.contains(['<', '>', '{', '}', ';', '"', '\\'])
+        })
+        .collect()
+}
+
+/// The palette WordPress gives every site, from its core `theme.json`.
+const DEFAULT_PALETTE: &[(&str, &str, &str)] = &[
+    ("black", "Black", "#000000"),
+    ("cyan-bluish-gray", "Cyan bluish gray", "#abb8c3"),
+    ("white", "White", "#ffffff"),
+    ("pale-pink", "Pale pink", "#f78da7"),
+    ("vivid-red", "Vivid red", "#cf2e2e"),
+    ("luminous-vivid-orange", "Luminous vivid orange", "#ff6900"),
+    ("luminous-vivid-amber", "Luminous vivid amber", "#fcb900"),
+    ("light-green-cyan", "Light green cyan", "#7bdcb5"),
+    ("vivid-green-cyan", "Vivid green cyan", "#00d084"),
+    ("pale-cyan-blue", "Pale cyan blue", "#8ed1fc"),
+    ("vivid-cyan-blue", "Vivid cyan blue", "#0693e3"),
+    ("vivid-purple", "Vivid purple", "#9b51e0"),
+];
+
 /// The site-wide settings imported from WordPress, and its main menu.
 #[derive(Serialize)]
 pub struct Site {
     pub name: String,
     pub tagline: String,
     pub menu: Vec<MenuItem>,
+    /// The color palette the block editor offers, whose classes content uses.
+    pub palette: Vec<PaletteColor>,
     #[serde(skip)]
     pub front_page_id: Option<i64>,
     #[serde(skip)]
@@ -294,6 +349,7 @@ impl Site {
             name: text("blogname"),
             tagline: text("blogdescription"),
             menu: menu(front_page_id, structure.ends_with('/')).await?,
+            palette: palette(settings.get("color_palette")),
             front_page_id,
             posts_page_id: id("page_for_posts").filter(|_| static_front),
             uploads_url: uploads_url(&home).await?,

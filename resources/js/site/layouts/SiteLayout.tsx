@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { paletteCss } from '../palette';
 import type { Head, Site } from '../types';
 
 export default function SiteLayout({
@@ -23,6 +24,7 @@ export default function SiteLayout({
                 {head.canonical && <link rel="canonical" href={head.canonical} />}
                 {head.noindex && <meta name="robots" content="noindex, nofollow" />}
                 <link rel="stylesheet" href="/site.css" />
+                {site.palette.length > 0 && <style dangerouslySetInnerHTML={{ __html: paletteCss(site.palette) }} />}
                 {css && <style dangerouslySetInnerHTML={{ __html: css }} />}
             </head>
             <body>
