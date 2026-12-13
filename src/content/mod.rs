@@ -142,6 +142,9 @@ pub struct ShownImage {
     pub height: Option<i64>,
     pub srcset: Option<String>,
     pub sizes: Option<String>,
+    /// Whether the browser should fetch it before anything else, as WordPress
+    /// marks the first big image at the top of a page.
+    pub priority: bool,
 }
 
 impl Media {
@@ -162,6 +165,7 @@ impl Media {
             height: self.height,
             sizes: srcset.as_ref().and(self.width).map(images::sizes),
             srcset,
+            priority: false,
         }
     }
 

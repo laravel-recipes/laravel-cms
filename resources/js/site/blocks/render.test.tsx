@@ -214,6 +214,7 @@ test('a Query Loop renders its posts a page at a time, in the markup WordPress 7
                     height: 400,
                     srcset: '/uploads/z.png 800w, /uploads/z-300x150.png 300w',
                     sizes: '(max-width: 800px) 100vw, 800px',
+                    priority: false,
                 },
             }),
             listing({ id: 1, title: 'Apple', url: '/apple/', timestamp: 100, words: 'one two three', categories: [1] }),

@@ -17,6 +17,8 @@ export default function Page({ head, site, entry, featured, html, css }: EntryLa
                             alt={featured.alt}
                             width={featured.width ?? undefined}
                             height={featured.height ?? undefined}
+                            decoding="async"
+                            fetchPriority={featured.priority ? 'high' : undefined}
                         />
                     </figure>
                 )}

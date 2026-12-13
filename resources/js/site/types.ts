@@ -232,4 +232,6 @@ export interface ShownImage {
     height: number | null;
     srcset: string | null;
     sizes: string | null;
+    /** Whether to fetch it before anything else, as the first big image at the top of an entry. */
+    priority: boolean;
 }

@@ -509,18 +509,26 @@ async fn entry_draft(site: &Site, entry: Entry) -> laravel::Result<Draft> {
             (m.id, image)
         })
         .collect();
+    // The starter layouts show the featured image above the content, so it's
+    // the first image the page loads.
+    let featured_media = entry.featured_media_id.and_then(|id| media.iter().find(|m| m.id == id));
     let prepared = render::prepare(
         &entry.content,
         &Context {
             images: &images,
             attached: &attached,
             uploads_url: &site.uploads_url,
+            featured: featured_media.and_then(|m| m.width.zip(m.height)),
         },
     );
-    let featured = entry
-        .featured_media_id
-        .and_then(|id| media.iter().find(|m| m.id == id))
-        .map(|m| m.shown(site));
+    let featured = featured_media.map(|m| {
+        let mut shown = m.shown(site);
+        shown.priority = m
+            .width
+            .zip(m.height)
+            .is_some_and(|(w, h)| w * h >= render::PRIORITY_PIXELS);
+        shown
+    });
 
     let loaded = comments(entry.id).await?;
     let comments: Vec<_> = loaded
