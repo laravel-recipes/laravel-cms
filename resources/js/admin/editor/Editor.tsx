@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { toContent, toDocument } from './blocks';
-import { Image, Locked, extensions, insertable, slashQuery } from './extensions';
+import { Image, Locked, colorMark, colorsOf, extensions, insertable, slashQuery } from './extensions';
 
 /**
  * The MIT block editor: edits paragraphs, headings, lists, quotes, separators,
@@ -66,6 +66,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             bold: editor.isActive('bold'),
             italic: editor.isActive('italic'),
             link: editor.isActive('link'),
+            underline: editor.isActive('wpUnderline'),
             strike: editor.isActive('strike'),
             inlineCode: editor.isActive('code'),
             sub: editor.isActive('sub'),
@@ -90,6 +91,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         'Bold',
         'Italic',
         'Link',
+        'Underline',
         'Strikethrough',
         'Inline code',
         'Subscript',
@@ -103,6 +105,7 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         ['Bold', state.bold, () => chain().toggleBold().run()],
         ['Italic', state.italic, () => chain().toggleItalic().run()],
         ['Link', state.link, link],
+        ['Underline', state.underline, () => chain().toggleMark('wpUnderline').run()],
         ['Strikethrough', state.strike, () => chain().toggleStrike().run()],
         ['Inline code', state.inlineCode, () => chain().toggleCode().run()],
         ['Subscript', state.sub, () => chain().toggleMark('sub').run()],
@@ -134,6 +137,101 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
                     {label}
                 </button>
             ))}
+            <ColorPicker editor={editor} />
+        </div>
+    );
+}
+
+/**
+ * WordPress's text and highlight color for the selected text. Colors picked here
+ * are written into the style, since public pages carry no theme palette; a
+ * palette color the text already has stays until a new text color replaces it.
+ */
+function ColorPicker({ editor }: { editor: TiptapEditor }) {
+    const [open, setOpen] = useState(false);
+    const panel = useRef<HTMLDivElement>(null);
+    const current = useEditorState({
+        editor,
+        selector: ({ editor }) =>
+            colorsOf(
+                editor.isActive('wpColor')
+                    ? (editor.getAttributes('wpColor') as { style: string | null; class: string | null })
+                    : null,
+            ),
+    });
+
+    useEffect(() => {
+        if (!open) return;
+        const outside = (event: MouseEvent) => {
+            if (!panel.current?.contains(event.target as globalThis.Node)) setOpen(false);
+        };
+        document.addEventListener('mousedown', outside);
+        return () => document.removeEventListener('mousedown', outside);
+    }, [open]);
+
+    const apply = (colors: typeof current) => {
+        const attrs = colorMark(colors);
+        const chain = editor.chain().extendMarkRange('wpColor');
+        (attrs ? chain.setMark('wpColor', attrs) : chain.unsetMark('wpColor')).run();
+    };
+    const swatch = (value: string | null) => (value && /^#[0-9a-f]{6}$/i.test(value) ? value : '#000000');
+    const colored = Boolean(current.color || current.slug || current.background);
+    const field = 'flex items-center justify-between gap-3 py-1 text-sm';
+
+    return (
+        <div ref={panel} className="relative">
+            <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setOpen(!open)}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-pressed={colored}
+                className={`rounded-sm px-2 py-1 text-xs ${colored || open ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'}`}
+            >
+                Color
+            </button>
+            {open && (
+                <div
+                    role="dialog"
+                    aria-label="Color"
+                    className="absolute top-full right-0 z-20 mt-1 w-56 rounded-sm border border-[#19140035] bg-white p-3 shadow-lg"
+                >
+                    <label className={field}>
+                        Text
+                        <input
+                            type="color"
+                            value={swatch(current.color)}
+                            onChange={(event) => apply({ ...current, color: event.target.value, slug: null })}
+                        />
+                    </label>
+                    {current.slug && <p className="text-xs text-[#706f6c]">Theme color: {current.slug}</p>}
+                    <label className={field}>
+                        Highlight
+                        <input
+                            type="color"
+                            value={swatch(current.background)}
+                            onChange={(event) => apply({ ...current, background: event.target.value })}
+                        />
+                    </label>
+                    <div className="mt-2 flex gap-3 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => apply({ ...current, color: null, slug: null })}
+                            className="underline"
+                        >
+                            Clear text
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => apply({ ...current, background: null })}
+                            className="underline"
+                        >
+                            Clear highlight
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

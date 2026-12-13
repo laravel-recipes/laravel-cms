@@ -185,6 +185,78 @@ const Inserter = Extension.create({
     },
 });
 
+/**
+ * An inline element with its attributes set as given, in order. ProseMirror sets
+ * `style` through `cssText`, which rewrites it (`color:#cf2e2e` becomes
+ * `color: rgb(207, 46, 46);`), so WordPress's styles wouldn't save as they were.
+ */
+function element(tag: string, attrs: Record<string, string | null>) {
+    const dom = document.createElement(tag);
+    for (const [name, value] of Object.entries(attrs)) {
+        if (value !== null) dom.setAttribute(name, value);
+    }
+    return { dom, contentDOM: dom };
+}
+
+/** WordPress's underline: a span with exactly this style. */
+const underline = 'text-decoration: underline;';
+const Underline = Mark.create({
+    name: 'wpUnderline',
+    parseHTML: () => [
+        { tag: 'span', getAttrs: (element) => (element.getAttribute('style') === underline ? null : false) },
+    ],
+    renderHTML: () => element('span', { style: underline }),
+    addKeyboardShortcuts() {
+        return { 'Mod-u': () => this.editor.commands.toggleMark(this.name) };
+    },
+});
+
+/**
+ * WordPress's text and highlight color: a `mark` whose style and class are kept
+ * as they were read, style first, as WordPress writes them.
+ */
+const InlineColor = Mark.create({
+    name: 'wpColor',
+    addAttributes() {
+        return {
+            style: { default: null, parseHTML: (element) => element.getAttribute('style') },
+            class: { default: null, parseHTML: (element) => element.getAttribute('class') },
+        };
+    },
+    parseHTML: () => [{ tag: 'mark' }],
+    renderHTML: ({ mark }) =>
+        element('mark', { style: mark.attrs.style as string | null, class: mark.attrs.class as string | null }),
+});
+
+/** The colors a color mark sets: a value from its style, or a palette slug from its class. */
+export function colorsOf(attrs: { style: string | null; class: string | null } | null) {
+    const style = attrs?.style ?? '';
+    const slug = /\bhas-(?!inline-color\b)([\w-]+)-color\b/.exec(attrs?.class ?? '')?.[1] ?? null;
+    const background = /(?:^|;)\s*background-color:\s*([^;]+)/.exec(style)?.[1].trim() ?? null;
+    return {
+        color: /(?:^|;)\s*color:\s*([^;]+)/.exec(style)?.[1].trim() ?? null,
+        slug,
+        background: background === transparent ? null : background,
+    };
+}
+
+const transparent = 'rgba(0, 0, 0, 0)';
+
+/**
+ * A color mark's attributes as WordPress's format library writes them: a
+ * highlight or its transparent stand-in, then a text color, with the palette
+ * color's class when the text color is one. Null when it sets neither color.
+ */
+export function colorMark(colors: { color: string | null; slug: string | null; background: string | null }) {
+    if (!colors.color && !colors.slug && !colors.background) return null;
+    const styles = [`background-color:${colors.background ?? transparent}`];
+    if (colors.slug) {
+        return { style: styles.join(';'), class: `has-inline-color has-${colors.slug}-color` };
+    }
+    if (colors.color) styles.push(`color:${colors.color}`);
+    return { style: styles.join(';'), class: 'has-inline-color' };
+}
+
 export const extensions = [
     StarterKit.configure({
         // WordPress's formats: no underline, and links without the attributes Tiptap adds.
@@ -194,6 +266,8 @@ export const extensions = [
         trailingNode: false,
     }),
     ...formats,
+    Underline,
+    InlineColor,
     Wp,
     Inserter,
     Image,

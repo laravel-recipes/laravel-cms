@@ -5,7 +5,7 @@ import { Editor, getSchema } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { describe, expect, test } from 'vite-plus/test';
 import { toContent, toDocument } from './blocks';
-import { extensions, insertable, slashQuery } from './extensions';
+import { colorMark, colorsOf, extensions, insertable, slashQuery } from './extensions';
 
 const schema = getSchema(extensions);
 const roundTrip = (content: string) => toContent(schema.nodeFromJSON(toDocument(content, schema)));
@@ -201,4 +201,44 @@ test('the slash inserter opens only for a slash alone in a paragraph, and its bl
         `${paragraph('Intro')}\n\n` +
             '<!-- wp:quote -->\n<blockquote class="wp-block-quote"><!-- wp:paragraph -->\n<p>Said</p>\n<!-- /wp:paragraph --></blockquote>\n<!-- /wp:quote -->',
     );
+});
+
+test('underline and text and highlight colors open as editable and save as WordPress writes them', () => {
+    const text =
+        '<span style="text-decoration: underline;">Under</span>, ' +
+        '<mark style="background-color:rgba(0, 0, 0, 0);color:#cf2e2e" class="has-inline-color">red</mark>, ' +
+        '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-cyan-blue-color">blue</mark> and ' +
+        '<strong><mark style="background-color:#fcb900" class="has-inline-color">lit</mark></strong>';
+    const content =
+        `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->\n\n` +
+        `<!-- wp:image {"id":46,"sizeSlug":"full","linkDestination":"none"} -->\n` +
+        `<figure class="wp-block-image size-full"><img src="/a.jpg" alt="" class="wp-image-46"/><figcaption class="wp-element-caption">${text}</figcaption></figure>\n` +
+        `<!-- /wp:image -->`;
+    expect(types(content)).toEqual(['paragraph', 'wpImage']);
+    expect(roundTrip(content)).toBe(content);
+
+    // Another span style isn't underline, so its block stays locked rather than losing it.
+    expect(
+        types('<!-- wp:paragraph -->\n<p><span style="font-size:2em">Big</span></p>\n<!-- /wp:paragraph -->'),
+    ).toEqual(['wpLocked']);
+
+    // Picking colors writes what WordPress's color popover writes.
+    expect(colorMark({ color: '#cf2e2e', slug: null, background: null })).toEqual({
+        style: 'background-color:rgba(0, 0, 0, 0);color:#cf2e2e',
+        class: 'has-inline-color',
+    });
+    expect(colorMark({ color: '#000000', slug: null, background: '#fcb900' })?.style).toBe(
+        'background-color:#fcb900;color:#000000',
+    );
+    expect(colorMark({ color: null, slug: null, background: null })).toBeNull();
+    // Changing only the highlight keeps a palette text color.
+    const palette = colorsOf({
+        style: 'background-color:rgba(0, 0, 0, 0)',
+        class: 'has-inline-color has-vivid-cyan-blue-color',
+    });
+    expect(palette).toEqual({ color: null, slug: 'vivid-cyan-blue', background: null });
+    expect(colorMark({ ...palette, background: '#fcb900' })).toEqual({
+        style: 'background-color:#fcb900',
+        class: 'has-inline-color has-vivid-cyan-blue-color',
+    });
 });
