@@ -286,3 +286,17 @@ test('moving and deleting blocks keeps every other block and the text between bl
     expect(toContent(editor.state.doc)).toBe('');
     editor.destroy();
 });
+
+test('a block dragged across several others leaves the text between blocks in its place', () => {
+    const p = (text: string) => `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->`;
+    const content = `${p('A')}\n\n${p('B')}\n${p('C')}\n\n${p('D')}\n`;
+    const editor = new Editor({ extensions, content: toDocument(content, schema) });
+    editor.commands.setTextSelection(2);
+    expect(editor.commands.moveBlockTo(0, 3)).toBe(true);
+    expect(toContent(editor.state.doc)).toBe(`${p('B')}\n\n${p('C')}\n${p('D')}\n\n${p('A')}\n`);
+    expect(editor.state.selection.$from.parent.textContent).toBe('A');
+    expect(editor.commands.moveBlockTo(3, 1)).toBe(true);
+    expect(toContent(editor.state.doc)).toBe(`${p('B')}\n\n${p('A')}\n${p('C')}\n\n${p('D')}\n`);
+    expect(editor.commands.moveBlockTo(1, 4)).toBe(false);
+    editor.destroy();
+});

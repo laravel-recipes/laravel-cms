@@ -149,10 +149,12 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
     const state = useEditorState({
         editor,
         selector: ({ editor }) => {
-            const at = editor.isFocused ? currentBlock(editor.state) : null;
+            const at = currentBlock(editor.state);
             const node = at ? editor.state.doc.child(at.index) : null;
             return {
+                focused: editor.isFocused,
                 pos: at?.pos ?? null,
+                index: at?.index ?? null,
                 // Its type changes only for text blocks; an image, separator or locked block keeps its own.
                 text: Boolean(
                     node &&
@@ -179,6 +181,54 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
     });
     const bar = useRef<HTMLDivElement>(null);
     const [top, setTop] = useState<number | null>(null);
+    // Pressing the drag handle takes focus from the editor; the toolbar stays until the drag ends.
+    const [held, setHeld] = useState(false);
+    const dragging = useRef<number | null>(null);
+    const [line, setLine] = useState<number | null>(null);
+
+    useEffect(() => {
+        if (!held) return;
+        const released = () => {
+            if (dragging.current !== null) return;
+            setHeld(false);
+            editor.commands.focus();
+        };
+        window.addEventListener('mouseup', released);
+        return () => window.removeEventListener('mouseup', released);
+    }, [held, editor]);
+
+    // A dragged block drops between top-level blocks only, never inside a list or quote,
+    // so these see the drag before ProseMirror does.
+    useEffect(() => {
+        const area = editor.view.dom.parentElement?.parentElement;
+        if (!area) return;
+        const over = (event: DragEvent) => {
+            if (dragging.current === null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+            setLine(gapAt(editor, area, event.clientY).line);
+        };
+        const dropped = (event: DragEvent) => {
+            const from = dragging.current;
+            if (from === null) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const gap = gapAt(editor, area, event.clientY).index;
+            editor
+                .chain()
+                .focus()
+                .moveBlockTo(from, gap > from ? gap - 1 : gap)
+                .run();
+        };
+        area.addEventListener('dragover', over, true);
+        area.addEventListener('drop', dropped, true);
+        return () => {
+            area.removeEventListener('dragover', over, true);
+            area.removeEventListener('drop', dropped, true);
+        };
+    }, [editor]);
+
     // Layout that moves the block without an edit, such as an image loading or the window resizing.
     const [, relayout] = useState(0);
     useEffect(() => {
@@ -205,7 +255,15 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
         setTop(Math.max(rect.top - area.top - height - 6, pinned, 0));
     });
 
-    if (state.pos === null) return null;
+    const dropLine = line !== null && (
+        <div
+            aria-hidden
+            className="pointer-events-none absolute right-6 left-6 z-10 h-0.5 bg-[#1b1b18]"
+            style={{ top: line - 1 }}
+        />
+    );
+    if (state.pos === null || state.index === null || !(state.focused || held)) return dropLine || null;
+    const { pos, index } = state;
     const chain = () => editor.chain().focus();
     const types: [string, boolean, () => void][] = [
         ['Paragraph', state.paragraph, () => chain().setParagraph().run()],
@@ -218,42 +276,83 @@ function BlockToolbar({ editor }: { editor: TiptapEditor }) {
     ];
     const divider = <span className="mx-1 w-px self-stretch bg-[#19140035]" aria-hidden />;
     return (
-        <div
-            ref={bar}
-            role="toolbar"
-            aria-label="Block tools"
-            style={{ top: top ?? 0, visibility: top === null ? 'hidden' : undefined }}
-            className="absolute left-4 z-10 flex gap-1 rounded-sm border border-[#1b1b18] bg-white px-1 py-1 shadow-sm"
-        >
-            {state.text && (
-                <>
-                    {types.map(([label, active, run]) => (
-                        <ToolbarButton key={label} label={label} active={active} onClick={run} />
-                    ))}
-                    {divider}
-                </>
-            )}
-            <ToolbarButton
-                label="Move up"
-                shortcut="Ctrl+Shift+Alt+T"
-                disabled={!state.up}
-                onClick={() => chain().moveBlock(-1).run()}
-            />
-            <ToolbarButton
-                label="Move down"
-                shortcut="Ctrl+Shift+Alt+Y"
-                disabled={!state.down}
-                onClick={() => chain().moveBlock(1).run()}
-            />
-            {divider}
-            <ToolbarButton
-                label="Delete block"
-                shortcut="Shift+Alt+Z"
-                disabled={!state.remove}
-                onClick={() => chain().deleteBlock().run()}
-            />
-        </div>
+        <>
+            {dropLine}
+            <div
+                ref={bar}
+                role="toolbar"
+                aria-label="Block tools"
+                style={{ top: top ?? 0, visibility: top === null ? 'hidden' : undefined }}
+                className="absolute left-4 z-10 flex gap-1 rounded-sm border border-[#1b1b18] bg-white px-1 py-1 shadow-sm"
+            >
+                {state.text && (
+                    <>
+                        {types.map(([label, active, run]) => (
+                            <ToolbarButton key={label} label={label} active={active} onClick={run} />
+                        ))}
+                        {divider}
+                    </>
+                )}
+                <span
+                    draggable
+                    role="button"
+                    aria-label="Drag to move"
+                    title="Drag to move"
+                    onMouseDown={() => setHeld(true)}
+                    onDragStart={(event) => {
+                        dragging.current = index;
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('application/x-laravel-cms-block', String(index));
+                        const block = editor.view.nodeDOM(pos);
+                        if (block instanceof HTMLElement) event.dataTransfer.setDragImage(block, 0, 0);
+                    }}
+                    onDragEnd={() => {
+                        dragging.current = null;
+                        setLine(null);
+                        setHeld(false);
+                        editor.commands.focus();
+                    }}
+                    className="cursor-grab rounded-sm px-2 py-1 text-xs text-[#706f6c] select-none hover:bg-[#1b1b1810] hover:text-[#1b1b18] active:cursor-grabbing"
+                >
+                    ⠿ Drag
+                </span>
+                <ToolbarButton
+                    label="Move up"
+                    shortcut="Ctrl+Shift+Alt+T"
+                    disabled={!state.up}
+                    onClick={() => chain().moveBlock(-1).run()}
+                />
+                <ToolbarButton
+                    label="Move down"
+                    shortcut="Ctrl+Shift+Alt+Y"
+                    disabled={!state.down}
+                    onClick={() => chain().moveBlock(1).run()}
+                />
+                {divider}
+                <ToolbarButton
+                    label="Delete block"
+                    shortcut="Shift+Alt+Z"
+                    disabled={!state.remove}
+                    onClick={() => chain().deleteBlock().run()}
+                />
+            </div>
+        </>
     );
+}
+
+/** The gap between top-level blocks nearest `y`: its index, and where its line goes in `area`. */
+function gapAt(editor: TiptapEditor, area: HTMLElement, y: number) {
+    const rects: DOMRect[] = [];
+    let pos = 0;
+    editor.state.doc.forEach((node) => {
+        const dom = editor.view.nodeDOM(pos);
+        if (dom instanceof HTMLElement) rects.push(dom.getBoundingClientRect());
+        pos += node.nodeSize;
+    });
+    const index = rects.filter((rect) => y > rect.top + rect.height / 2).length;
+    const [above, below] = [rects[index - 1], rects[index]];
+    const at = above && below ? (above.bottom + below.top) / 2 : below ? below.top - 4 : (above?.bottom ?? 0) + 4;
+    return { index, line: at - area.getBoundingClientRect().top };
 }
 
 /**
@@ -604,7 +703,6 @@ function ImageBlock({ node, selected, updateAttributes, deleteNode, extension }:
     return (
         <NodeViewWrapper
             className={`my-3 rounded-sm border px-3 py-3 ${selected ? 'border-[#1b1b18]' : 'border-transparent'}`}
-            data-drag-handle
         >
             <div contentEditable={false} className="space-y-2 text-sm">
                 {url ? (
@@ -681,7 +779,6 @@ function LockedBlock({ node, selected }: ReactNodeViewProps) {
     return (
         <NodeViewWrapper
             className={`locked-block my-3 rounded-sm border border-dashed px-3 py-2 ${selected ? 'border-[#1b1b18]' : 'border-[#19140035]'}`}
-            data-drag-handle
         >
             <p className="mb-1 text-xs text-[#706f6c]" contentEditable={false}>
                 {name ?? 'Classic content'} · kept as it is

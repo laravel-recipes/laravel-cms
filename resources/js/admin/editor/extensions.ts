@@ -39,7 +39,6 @@ export const Locked = Node.create({
     group: 'block',
     atom: true,
     selectable: true,
-    draggable: true,
     addAttributes() {
         return {
             name: { default: null, rendered: false },
@@ -66,7 +65,6 @@ export const Image = Node.create<{ entry: number; canUpload: boolean }>({
     defining: true,
     isolating: true,
     selectable: true,
-    draggable: true,
     addOptions() {
         return { entry: 0, canUpload: false };
     },
@@ -162,6 +160,8 @@ declare module '@tiptap/core' {
             insertBlock: (content: JSONContent) => ReturnType;
             /** Swaps the current block with the one before (-1) or after (1) it. */
             moveBlock: (direction: -1 | 1) => ReturnType;
+            /** Moves the top-level block at index `from` to index `to`. */
+            moveBlockTo: (from: number, to: number) => ReturnType;
             /** Removes the current block. */
             deleteBlock: () => ReturnType;
         };
@@ -219,24 +219,33 @@ const Inserter = Extension.create({
                 },
             moveBlock:
                 (direction) =>
-                ({ state, tr, dispatch }) => {
+                ({ state, commands }) => {
                     const at = currentBlock(state);
-                    const other = at ? at.index + direction : -1;
-                    if (!at || other < 0 || other >= state.doc.childCount) return false;
+                    return at ? commands.moveBlockTo(at.index, at.index + direction) : false;
+                },
+            moveBlockTo:
+                (from, to) =>
+                ({ state, tr, dispatch }) => {
+                    const { doc, selection } = state;
+                    const count = doc.childCount;
+                    if (from === to || Math.min(from, to) < 0 || Math.max(from, to) >= count) return false;
                     if (dispatch) {
-                        const [first, second] = direction < 0 ? [other, at.index] : [at.index, other];
-                        const a = state.doc.child(first);
-                        const b = state.doc.child(second);
-                        const from = direction < 0 ? at.pos - a.nodeSize : at.pos;
-                        tr.replaceWith(from, from + a.nodeSize + b.nodeSize, [
-                            withGaps(b, { before: gapBefore(a) }),
-                            withGaps(a, { before: gapBefore(b) }),
-                        ]);
-                        const moved = direction < 0 ? from : from + b.nodeSize;
+                        const nodes: PmNode[] = [];
+                        doc.forEach((node) => nodes.push(node));
+                        // The text between blocks stays with its place in the content.
+                        const gaps = nodes.map(gapBefore);
+                        const after = (nodes[count - 1].attrs.wp as Gaps | null)?.after;
+                        nodes.splice(to, 0, ...nodes.splice(from, 1));
+                        const placed = nodes.map((node, i) =>
+                            withGaps(node, { before: gaps[i], after: i === count - 1 ? after : undefined }),
+                        );
+                        tr.replaceWith(0, doc.content.size, placed);
+                        const pos = placed.slice(0, to).reduce((sum, node) => sum + node.nodeSize, 0);
+                        const at = currentBlock(state);
                         tr.setSelection(
-                            state.selection instanceof NodeSelection
-                                ? NodeSelection.create(tr.doc, moved)
-                                : TextSelection.near(tr.doc.resolve(moved + state.selection.from - at.pos)),
+                            selection instanceof NodeSelection || at?.index !== from
+                                ? NodeSelection.create(tr.doc, pos)
+                                : TextSelection.near(tr.doc.resolve(pos + selection.from - at.pos)),
                         ).scrollIntoView();
                     }
                     return true;
