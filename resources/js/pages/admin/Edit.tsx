@@ -1,6 +1,6 @@
-import { useForm, usePage } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import type { PaletteColor } from '../../site/palette';
-import { type FormEvent, type KeyboardEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import Editor from '../../admin/editor/Editor';
 import { MediaPicker } from '../../admin/media';
 import AdminLayout from '../../layouts/AdminLayout';
@@ -61,6 +61,26 @@ export default function Edit({ entry, categories, seo_defaults, statuses, locked
         form.setData('featured_media_id', image?.id ?? null);
     };
     const noun = entry.kind === 'page' ? 'Page' : 'Post';
+
+    // As in WordPress, leaving with unsaved changes asks first: the browser's own prompt when the
+    // tab closes or reloads, and ours for links in the admin. Saving clears it once it succeeds.
+    const unsaved = form.isDirty && locked === null;
+    useEffect(() => {
+        if (!unsaved) return;
+        const unload = (event: BeforeUnloadEvent) => event.preventDefault();
+        window.addEventListener('beforeunload', unload);
+        const off = router.on('before', (event) => {
+            const { url, method } = event.detail.visit;
+            if (method === 'put' && url.pathname === `/admin/entries/${entry.id}`) return;
+            if (!window.confirm('The changes you made will be lost if you navigate away from this page.')) {
+                event.preventDefault();
+            }
+        });
+        return () => {
+            window.removeEventListener('beforeunload', unload);
+            off();
+        };
+    }, [unsaved, entry.id]);
     const save = (event: FormEvent) => {
         event.preventDefault();
         form.put(`/admin/entries/${entry.id}`, { preserveScroll: true });
