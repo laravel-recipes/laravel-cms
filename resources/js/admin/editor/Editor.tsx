@@ -62,6 +62,11 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
             bold: editor.isActive('bold'),
             italic: editor.isActive('italic'),
             link: editor.isActive('link'),
+            strike: editor.isActive('strike'),
+            inlineCode: editor.isActive('code'),
+            sub: editor.isActive('sub'),
+            sup: editor.isActive('sup'),
+            kbd: editor.isActive('kbd'),
             bullets: editor.isActive('bulletList'),
             numbers: editor.isActive('orderedList'),
             quote: editor.isActive('blockquote'),
@@ -76,6 +81,17 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         if (href === '') chain().unsetLink().run();
         else chain().extendMarkRange('link').setLink({ href }).run();
     };
+    // WordPress's text formats, the only buttons that apply inside an image's caption.
+    const formats = [
+        'Bold',
+        'Italic',
+        'Link',
+        'Strikethrough',
+        'Inline code',
+        'Subscript',
+        'Superscript',
+        'Keyboard input',
+    ];
     const buttons: [string, boolean, () => void][] = [
         ['Paragraph', state.paragraph, () => chain().setParagraph().run()],
         ['H2', state.h2, () => chain().toggleHeading({ level: 2 }).run()],
@@ -83,6 +99,11 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
         ['Bold', state.bold, () => chain().toggleBold().run()],
         ['Italic', state.italic, () => chain().toggleItalic().run()],
         ['Link', state.link, link],
+        ['Strikethrough', state.strike, () => chain().toggleStrike().run()],
+        ['Inline code', state.inlineCode, () => chain().toggleCode().run()],
+        ['Subscript', state.sub, () => chain().toggleMark('sub').run()],
+        ['Superscript', state.sup, () => chain().toggleMark('sup').run()],
+        ['Keyboard input', state.kbd, () => chain().toggleMark('kbd').run()],
         ['List', state.bullets, () => chain().toggleBulletList().run()],
         ['Numbered', state.numbers, () => chain().toggleOrderedList().run()],
         ['Quote', state.quote, () => chain().toggleBlockquote().run()],
@@ -105,8 +126,8 @@ function Toolbar({ editor, canUpload }: { editor: TiptapEditor; canUpload: boole
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={run}
-                    // In an image's caption only text formatting applies; block changes would undo the image.
-                    disabled={state.image && !['Bold', 'Italic', 'Link'].includes(label)}
+                    // Block changes in a caption would undo the image.
+                    disabled={state.image && !formats.includes(label)}
                     aria-pressed={active}
                     className={`rounded-sm px-2 py-1 text-xs ${active ? 'bg-[#1b1b18] text-white' : 'text-[#706f6c] hover:bg-[#1b1b1810] hover:text-[#1b1b18]'} disabled:opacity-40`}
                 >

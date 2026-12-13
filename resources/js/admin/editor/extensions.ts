@@ -4,7 +4,7 @@
  * read about its block in a `wp` attribute, which `blocks.ts` writes back.
  */
 
-import { Extension, Node, mergeAttributes } from '@tiptap/core';
+import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 
 /** Keeps each block's type, attributes and wrapper. A block split from it is a new block. */
@@ -110,6 +110,15 @@ export const Image = Node.create<{ entry: number; canUpload: boolean }>({
     },
 });
 
+/** WordPress's formats that are a bare tag, beyond those StarterKit brings. */
+const formats = ['sub', 'sup', 'kbd'].map((tag) =>
+    Mark.create({
+        name: tag,
+        parseHTML: () => [{ tag }],
+        renderHTML: ({ HTMLAttributes }) => [tag, HTMLAttributes, 0],
+    }),
+);
+
 export const extensions = [
     StarterKit.configure({
         // WordPress's formats: no underline, and links without the attributes Tiptap adds.
@@ -118,6 +127,7 @@ export const extensions = [
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         trailingNode: false,
     }),
+    ...formats,
     Wp,
     Image,
     Locked,

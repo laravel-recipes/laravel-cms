@@ -132,3 +132,21 @@ test('an edited or inserted image is written as WordPress writes it', () => {
             `<!-- /wp:image -->`,
     );
 });
+
+test("WordPress's text formats open as editable in paragraphs and captions, and save as they were", () => {
+    const text = 'H<sub>2</sub>O, x<sup>2</sup>, <s>old</s>, <code>npm run</code> and <kbd>Ctrl</kbd>';
+    const content =
+        `<!-- wp:paragraph -->\n<p>${text}</p>\n<!-- /wp:paragraph -->\n\n` +
+        `<!-- wp:image {"id":46,"sizeSlug":"full","linkDestination":"none"} -->\n` +
+        `<figure class="wp-block-image size-full"><img src="/a.jpg" alt="" class="wp-image-46"/><figcaption class="wp-element-caption">${text}</figcaption></figure>\n` +
+        `<!-- /wp:image -->`;
+    expect(types(content)).toEqual(['paragraph', 'wpImage']);
+    const doc = schema.nodeFromJSON(toDocument(content, schema));
+    expect(
+        doc
+            .child(1)
+            .child(1)
+            .marks.map((mark) => mark.type.name),
+    ).toEqual(['sub']);
+    expect(roundTrip(content)).toBe(content);
+});
