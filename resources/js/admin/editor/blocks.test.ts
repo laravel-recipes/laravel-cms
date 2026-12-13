@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Editor, getSchema } from '@tiptap/core';
 import { Fragment } from '@tiptap/pm/model';
 import { describe, expect, test } from 'vite-plus/test';
-import { toContent, toDocument } from './blocks';
+import { load, toContent, toDocument } from './blocks';
 import { colorMark, colorsOf, extensions, insertable, slashQuery } from './extensions';
 
 const schema = getSchema(extensions);
@@ -298,5 +298,21 @@ test('a block dragged across several others leaves the text between blocks in it
     expect(editor.commands.moveBlockTo(3, 1)).toBe(true);
     expect(toContent(editor.state.doc)).toBe(`${p('B')}\n\n${p('A')}\n${p('C')}\n\n${p('D')}\n`);
     expect(editor.commands.moveBlockTo(1, 4)).toBe(false);
+    editor.destroy();
+});
+
+test('undo takes back edits but never the content the editor opened with', () => {
+    const content = '<!-- wp:paragraph -->\n<p>Hello</p>\n<!-- /wp:paragraph -->';
+    const editor = new Editor({ extensions });
+    load(editor, content);
+    expect(editor.can().undo()).toBe(false);
+    expect(editor.commands.undo()).toBe(false);
+    expect(toContent(editor.state.doc)).toBe(content);
+
+    editor.chain().setTextSelection(6).insertContent(' there').run();
+    editor.commands.undo();
+    expect(toContent(editor.state.doc)).toBe(content);
+    editor.commands.redo();
+    expect(editor.getText()).toBe('Hello there');
     editor.destroy();
 });

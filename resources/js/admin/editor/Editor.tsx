@@ -11,7 +11,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type MediaItem, MediaPicker } from '../media';
 import { type PaletteColor, paletteCss } from '../../site/palette';
-import { toContent, toDocument } from './blocks';
+import { load, toContent } from './blocks';
 import { Image, Locked, colorMark, colorsOf, currentBlock, extensions, insertable, slashQuery } from './extensions';
 
 /**
@@ -42,9 +42,7 @@ export default function Editor({
             Image.configure({ entry, canUpload }).extend({ addNodeView: () => ReactNodeViewRenderer(ImageBlock) }),
         ],
         immediatelyRender: false,
-        onCreate: ({ editor }) => {
-            editor.commands.setContent(toDocument(content, editor.schema), { emitUpdate: false });
-        },
+        onCreate: ({ editor }) => load(editor, content),
         onUpdate: ({ editor }) => onChange(toContent(editor.state.doc)),
         editorProps: {
             handleKeyDown: (_, event) => slashKeys.current(event),
@@ -80,6 +78,8 @@ function Toolbar({
     const state = useEditorState({
         editor,
         selector: ({ editor }) => ({
+            undo: editor.can().undo(),
+            redo: editor.can().redo(),
             bold: editor.isActive('bold'),
             italic: editor.isActive('italic'),
             link: editor.isActive('link'),
@@ -116,6 +116,14 @@ function Toolbar({
             aria-label="Formatting"
         >
             <BlockInserter editor={editor} canUpload={canUpload} />
+            <ToolbarButton label="Undo" shortcut="Ctrl+Z" disabled={!state.undo} onClick={() => chain().undo().run()} />
+            <ToolbarButton
+                label="Redo"
+                shortcut="Ctrl+Shift+Z"
+                disabled={!state.redo}
+                onClick={() => chain().redo().run()}
+            />
+            <span className="mx-1 w-px self-stretch bg-[#19140035]" aria-hidden />
             {buttons.map(([label, active, run]) => (
                 <ToolbarButton key={label} label={label} active={active} onClick={run} />
             ))}
@@ -126,12 +134,13 @@ function Toolbar({
 
 function ToolbarButton({
     label,
-    active = false,
+    active,
     disabled = false,
     shortcut,
     onClick,
 }: {
     label: string;
+    /** Whether it's on, for a button that toggles; others have no pressed state. */
     active?: boolean;
     disabled?: boolean;
     shortcut?: string;

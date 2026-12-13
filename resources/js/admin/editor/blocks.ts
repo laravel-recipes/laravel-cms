@@ -9,7 +9,7 @@
  * WordPress's block editor writes them, so WordPress would read them as valid.
  */
 
-import type { JSONContent } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import { DOMParser, DOMSerializer, type Node, type Schema } from '@tiptap/pm/model';
 import { type Attributes, type Block, parse, sources } from '../../site/blocks/parse';
 
@@ -46,6 +46,15 @@ export const EDITABLE = [
     'core/code',
     'core/image',
 ];
+
+/** Opens content in the editor. Opening isn't an edit, so undo can't take it back to empty. */
+export function load(editor: Editor, content: string): void {
+    editor
+        .chain()
+        .setMeta('addToHistory', false)
+        .setContent(toDocument(content, editor.schema), { emitUpdate: false })
+        .run();
+}
 
 /** Content as the editor's document. */
 export function toDocument(content: string, schema: Schema): JSONContent {
