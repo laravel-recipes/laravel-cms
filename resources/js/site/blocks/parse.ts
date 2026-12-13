@@ -19,6 +19,13 @@ export interface Block {
     innerContent: (string | null)[];
 }
 
+/**
+ * The exact text each parsed block came from, delimiters included, so an editor
+ * can write back blocks it didn't change byte for byte. It's kept beside the
+ * tree so the tree stays exactly what `parse_blocks` returns.
+ */
+export const sources = new WeakMap<Block, string>();
+
 interface Open {
     block: Block;
     tokenStart: number;
@@ -66,15 +73,22 @@ export function parse(document: string): Block[] {
 
     const addText = (end = document.length) => {
         if (end > offset) {
-            output.push(text(document.slice(offset, end)));
+            const html = document.slice(offset, end);
+            const freeform = text(html);
+            sources.set(freeform, html);
+            output.push(freeform);
         }
     };
 
-    const closeTop = (end?: number) => {
+    const closeTop = (end?: number, closerEnd = document.length) => {
         const open = stack.pop()!;
         append(open.block, document.slice(open.htmlStart, end));
+        sources.set(open.block, document.slice(open.tokenStart, closerEnd));
         if (open.leadingTextStart !== null) {
-            output.push(text(document.slice(open.leadingTextStart, open.tokenStart)));
+            const html = document.slice(open.leadingTextStart, open.tokenStart);
+            const freeform = text(html);
+            sources.set(freeform, html);
+            output.push(freeform);
         }
         output.push(open.block);
     };
@@ -108,6 +122,7 @@ export function parse(document: string): Block[] {
 
         if (selfClosing) {
             const empty = block(blockName, attributes(json));
+            sources.set(empty, token);
             if (stack.length === 0) {
                 addText(start);
                 output.push(empty);
@@ -137,12 +152,13 @@ export function parse(document: string): Block[] {
             return output;
         }
         if (stack.length === 1) {
-            closeTop(start);
+            closeTop(start, end);
             offset = end;
             continue;
         }
         const open = stack.pop()!;
         append(open.block, document.slice(open.htmlStart, start));
+        sources.set(open.block, document.slice(open.tokenStart, end));
         open.htmlStart = end;
         nest(open.block, open.tokenStart, open.tokenStart + open.tokenLength, end);
         offset = end;

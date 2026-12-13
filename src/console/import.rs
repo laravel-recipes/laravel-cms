@@ -18,6 +18,11 @@ pub async fn wp_import(
 ) -> laravel::Result<()> {
     let started = laravel::now();
     let wordpress = laravel::config().section::<WordPress>().clone();
+    // After cutover nothing is set, and the scheduled import has nothing to do.
+    if !wordpress.is_source() {
+        console.line("No WordPress site to import: WORDPRESS_URL and WORDPRESS_DATABASE_URL are empty");
+        return Ok(());
+    }
     let snapshot = match (&wordpress.url, &wordpress.username, &wordpress.app_password) {
         (Some(url), Some(username), Some(password)) if !url.is_empty() => rest::read(url, username, password).await?,
         _ => database::read(&prefix).await?,

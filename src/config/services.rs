@@ -19,6 +19,18 @@ pub struct WordPress {
     /// An Application Password for that administrator, from their profile in wp-admin.
     #[env("WORDPRESS_APP_PASSWORD")]
     pub app_password: Option<String>,
+    /// The site's database, read when the REST API isn't set up.
+    #[env("WORDPRESS_DATABASE_URL")]
+    pub database_url: Option<String>,
+}
+
+impl WordPress {
+    /// Whether a WordPress site is still being imported, so it owns the content
+    /// and edits made here would be replaced. Cutover clears these settings.
+    pub fn is_source(&self) -> bool {
+        let set = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+        set(&self.url) || set(&self.database_url)
+    }
 }
 
 /// Laravel Cloud's API, for purging edge-cached pages when they change. Without

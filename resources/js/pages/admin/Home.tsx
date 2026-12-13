@@ -15,8 +15,16 @@ export default function Home({ name, role, pending }: Props) {
                 <main className="w-full max-w-sm space-y-4">
                     <h1 className="text-xl font-medium">Hello, {name}</h1>
                     <p className="text-sm text-[#706f6c]">
-                        You're logged in as {/^[aeiou]/.test(role) ? 'an' : 'a'} {role}. The rest of the admin comes
-                        next.
+                        You're logged in as {/^[aeiou]/.test(role) ? 'an' : 'a'} {role}.
+                    </p>
+                    <p className="text-sm">
+                        <Link href="/admin/entries?kind=post" className="font-medium underline">
+                            Posts
+                        </Link>{' '}
+                        ·{' '}
+                        <Link href="/admin/entries?kind=page" className="font-medium underline">
+                            Pages
+                        </Link>
                     </p>
                     {pending !== null && (
                         <p className="text-sm">

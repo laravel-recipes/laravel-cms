@@ -1,0 +1,167 @@
+use app::models::User;
+use laravel::db::{self, values};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use serde_json::{Value, json};
+
+const CONTENT: &str = "<!-- wp:paragraph -->\n<p>Hello.</p>\n<!-- /wp:paragraph -->";
+
+async fn person(login: &str, role: &str) -> laravel::Result<User> {
+    create!(User {
+        login: login,
+        name: login,
+        email: format!("{login}@acme.test"),
+        password: "password",
+        role: role,
+    })
+    .await
+}
+
+/// A published post by `author`, a draft by someone else, and a page.
+async fn seed(author: &User) -> laravel::Result<()> {
+    for (key, value) in [
+        ("blogname", "Acme"),
+        ("permalink_structure", "/%postname%/"),
+        ("home", "https://acme.test"),
+    ] {
+        db::table("settings")
+            .insert(values! { key: key, value: Value::from(value) })
+            .await?;
+    }
+    for (id, kind, status, path, title, author_id) in [
+        (20, "post", "publish", Some("hello"), "Hello", author.id as i64),
+        (21, "post", "draft", None, "Someone else's draft", 999),
+        (22, "page", "publish", Some("about"), "About", 999),
+    ] {
+        db::table("entries")
+            .insert(values! {
+                id: id, "type": kind, status: status, slug: title.to_lowercase(), path: path, title: title,
+                content: CONTENT, excerpt: "", author_id: author_id, fields: json!({}),
+                published_at: Timestamp::now(), created_at: Timestamp::now(), updated_at: Timestamp::now(),
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn editors_list_and_edit_posts_and_the_site_follows(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    seed(&editor).await?;
+    app.command("pages:render").await.assert_successful();
+
+    app.get("/admin/entries?kind=post")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .component("admin/Entries")
+        .has_count("entries.data", 2)
+        .equals("entries.data.0.url", Value::Null)
+        .equals("entries.data.1.url", "/hello/")
+        .equals("counts.publish", 1);
+    app.get("/admin/entries?kind=post&search=else")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .has_count("entries.data", 1);
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .component("admin/Edit")
+        .equals("entry.content", CONTENT)
+        .equals("locked", Value::Null);
+
+    let edited = "<!-- wp:paragraph -->\n<p>Hello, edited.</p>\n<!-- /wp:paragraph -->";
+    app.put("/admin/entries/20")
+        .form([("title", "Hello again"), ("content", edited), ("status", "publish")])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    // The stored page was rendered again, and the edit kept a revision.
+    app.get("/hello/")
+        .await
+        .assert_see("Hello again")
+        .assert_see("Hello, edited.");
+    let revisions: i64 = db::table("entry_revisions")
+        .filter(db::col("entry_id").eq(20))
+        .count()
+        .await? as i64;
+    assert_eq!(revisions, 1);
+
+    // Unpublishing takes the page off the site.
+    app.put("/admin/entries/20")
+        .form([("title", "Hello again"), ("content", edited), ("status", "draft")])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    app.get("/hello/").await.assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn wordpress_roles_decide_who_edits_and_publishes(app: Application) -> laravel::Result<()> {
+    let contributor = person("cy", "contributor").await?;
+    seed(&contributor).await?;
+    let subscriber = person("sub", "subscriber").await?;
+
+    // Contributors edit their own entries, not others', and can't publish.
+    app.get("/admin/entries/21/edit")
+        .acting_as(&contributor)
+        .await
+        .assert_forbidden();
+    db::table("entries")
+        .filter(db::col("id").eq(20))
+        .update(values! { status: "draft" })
+        .await?;
+    app.put("/admin/entries/20")
+        .form([("title", "Mine"), ("content", CONTENT), ("status", "publish")])
+        .acting_as(&contributor)
+        .await
+        .assert_invalid(&["status"]);
+    app.put("/admin/entries/20")
+        .form([("title", "Mine"), ("content", CONTENT), ("status", "pending")])
+        .acting_as(&contributor)
+        .await
+        .assert_redirect();
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&subscriber)
+        .await
+        .assert_forbidden();
+    app.get("/admin/entries/999/edit")
+        .acting_as(&contributor)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+fn importing() -> Application {
+    app::testing::configure()
+        .with_envs([("WORDPRESS_DATABASE_URL", "mysql://wp:wp@127.0.0.1:1/wordpress")])
+        .create()
+}
+
+#[laravel::test(app = importing)]
+async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    seed(&editor).await?;
+
+    app.get("/admin/entries/20/edit")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .satisfies("locked", |reason: String| {
+            reason.contains("WordPress is still imported")
+        });
+    app.put("/admin/entries/20")
+        .form([("title", "Lost"), ("content", CONTENT), ("status", "publish")])
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["status"]);
+    let title: Option<String> = db::query!("SELECT title FROM entries WHERE id = 20").scalar().await?;
+    assert_eq!(title.as_deref(), Some("Hello"));
+    Ok(())
+}
