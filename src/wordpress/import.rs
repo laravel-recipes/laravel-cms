@@ -127,7 +127,7 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
         notes: snapshot.notes.clone(),
         ..Report::default()
     };
-    import_settings(&snapshot.options, &mut report).await?;
+    import_settings(&snapshot.options, &snapshot.terms, &mut report).await?;
     import_users(&snapshot.users, &mut report).await?;
 
     let empty = Vec::new();
@@ -190,13 +190,28 @@ pub async fn run(snapshot: Snapshot) -> laravel::Result<Report> {
     Ok(report)
 }
 
-async fn import_settings(options: &HashMap<String, String>, report: &mut Report) -> laravel::Result<()> {
+async fn import_settings(
+    options: &HashMap<String, String>,
+    terms: &[Term],
+    report: &mut Report,
+) -> laravel::Result<()> {
+    // WordPress names the default category by its term ID, and the CMS keys terms by
+    // `term_taxonomy_id`, so it's stored as that; a category that no longer exists is stored
+    // empty, and posts saved with no category then get none, as in WordPress.
+    let default_category = |term_id: &str| {
+        terms
+            .iter()
+            .find(|t| t.taxonomy == "category" && t.term_id.to_string() == term_id)
+            .map(|t| t.id.to_string())
+            .unwrap_or_default()
+    };
     let mut rows: Vec<_> = SETTINGS
         .iter()
         .filter_map(|key| {
-            options
-                .get(*key)
-                .map(|value| values! { key: *key, value: Value::from(value.as_str()) })
+            options.get(*key).map(|value| match *key {
+                "default_category" => values! { key: *key, value: Value::from(default_category(value)) },
+                _ => values! { key: *key, value: Value::from(value.as_str()) },
+            })
         })
         .collect();
     // Yoast's separator and default templates, which entries' SEO titles use.

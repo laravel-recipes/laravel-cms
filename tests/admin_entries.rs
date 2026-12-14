@@ -379,6 +379,38 @@ async fn editors_set_a_posts_categories_tags_and_seo(app: Application) -> larave
     app.get("/category/updates/").await.assert_ok().assert_see("Hello");
     app.get("/category/news/").await.assert_not_found();
 
+    // Saved with no category, it gets the site's default, as in WordPress's classic editor,
+    // and keeps its tags and format.
+    db::table("settings")
+        .insert(values! { key: "default_category", value: Value::from("900000007") })
+        .await?;
+    app.put("/admin/entries/20")
+        .form([
+            ("title", "Hello"),
+            ("content", CONTENT),
+            ("status", "publish"),
+            ("tags[0]", "old"),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    let linked: Vec<Linked> = db::query!(
+        "SELECT t.taxonomy, t.slug FROM entry_terms et JOIN terms t ON t.id = et.term_id
+         WHERE et.entry_id = 20 ORDER BY t.taxonomy, et.position"
+    )
+    .select_as()
+    .await?;
+    let linked: Vec<(&str, &str)> = linked.iter().map(|l| (l.taxonomy.as_str(), l.slug.as_str())).collect();
+    assert_eq!(
+        linked,
+        [
+            ("category", "news"),
+            ("post_format", "post-format-aside"),
+            ("post_tag", "old")
+        ]
+    );
+    app.get("/category/news/").await.assert_ok().assert_see("Hello");
+
     // A canonical URL must be a URL.
     app.put("/admin/entries/20")
         .form([

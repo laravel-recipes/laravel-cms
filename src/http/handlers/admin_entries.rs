@@ -456,6 +456,19 @@ async fn save_terms(id: i64, categories: &[i64], tags: &[String]) -> laravel::Re
         .map(|row| row.id)
         .collect();
     terms.sort_by_key(|term| categories.iter().position(|c| c == term));
+    // As in WordPress's classic editor, a post saved with no category gets the site's default.
+    if terms.is_empty() {
+        let setting: Option<serde_json::Value> =
+            db::query!("SELECT value FROM settings WHERE key = 'default_category'")
+                .scalar()
+                .await?;
+        if let Some(default) = setting.and_then(|v| v.as_str().and_then(|id| id.parse::<i64>().ok())) {
+            let found: Option<i64> = db::query!("SELECT id FROM terms WHERE id = {default} AND taxonomy = 'category'")
+                .scalar()
+                .await?;
+            terms.extend(found);
+        }
+    }
     for name in tags.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
         let slug = slug(name);
         let found: Option<i64> = db::query!("SELECT id FROM terms WHERE taxonomy = 'post_tag' AND slug = {slug}")

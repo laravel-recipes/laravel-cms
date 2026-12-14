@@ -100,7 +100,7 @@ fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake
             "/laravel-cms/v1/site" => json!({
                 "users": [{ "id": 1, "password": "$wp$2y$10$exportedhash" }],
                 "terms": [{ "term_id": 2, "taxonomy": "category", "term_taxonomy_id": 7 }],
-                "options": { "permalink_structure": "/%postname%/" },
+                "options": { "permalink_structure": "/%postname%/", "default_category": "2" },
                 "hidden_types": { "wpcf7_contact_form": 2 },
             }),
             // WordPress lists comments by status; these are approved.
@@ -176,6 +176,11 @@ async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) ->
         .select_as()
         .await?;
     assert_eq!(terms.iter().map(|t| t.term_id).collect::<Vec<_>>(), [7]);
+    // So is the default category, which WordPress names by term ID.
+    let default: Option<Value> = db::query!("SELECT value FROM settings WHERE key = 'default_category'")
+        .scalar()
+        .await?;
+    assert_eq!(default, Some(json!("7")));
     let seo: Option<Seo> = db::query!("SELECT seo_title FROM entries WHERE id = 10")
         .select_one_as()
         .await?;

@@ -130,7 +130,17 @@ export default function Edit({
 
     const save = (event: FormEvent) => {
         event.preventDefault();
-        form.put(`/admin/entries/${entry.id}`, { preserveScroll: true });
+        const sent = form.data;
+        form.put(`/admin/entries/${entry.id}`, {
+            preserveScroll: true,
+            // A post saved with no category comes back in the site's default, so the checklist
+            // takes the categories that were saved rather than the ones that were sent.
+            onSuccess: (page) => {
+                const { categories } = (page.props as unknown as Props).entry;
+                form.setDefaults({ ...sent, categories });
+                form.setData('categories', categories);
+            },
+        });
     };
 
     return (
