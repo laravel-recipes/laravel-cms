@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::config::services::WordPress;
 use crate::content::{Media, Site, pages};
+use crate::http::handlers::categories;
 use crate::models::User;
 
 /// The statuses an entry can have, with the labels WordPress gives them.
@@ -193,7 +194,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             "statuses" => labels(&statuses),
             "locked" => locked(),
             "autosaves" => autosaves(&user, &entry),
-            "can_add_categories" => can_manage_categories(&user) && locked().is_none(),
+            "can_add_categories" => categories::can_manage(&user) && locked().is_none(),
             "palette" => site.palette.clone(),
             "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
         },
@@ -340,104 +341,6 @@ fn autosaves(user: &User, entry: &Editing) -> bool {
     locked().is_none() && entry.status == "draft" && entry.author_id == Some(user.id as i64)
 }
 
-#[laravel::input]
-#[validate(anyone)]
-pub struct CategoryForm {
-    #[validate(required, max_length(200))]
-    name: String,
-    parent_id: Option<i64>,
-}
-
-/// Adds a category from the edit screen, as WordPress's "Add New Category" does
-/// for users who can manage categories. A name already used under the same
-/// parent is refused, and the slug is made unique as `wp_unique_term_slug` makes it.
-pub async fn store_category(
-    user: Authenticated<User>,
-    Valid(form): Valid<CategoryForm>,
-) -> laravel::Result<Json<serde_json::Value>> {
-    if !can_manage_categories(&user) {
-        laravel::abort!(403);
-    }
-    if let Some(reason) = locked() {
-        invalid!(name => reason);
-    }
-    let name = form.name.trim();
-    let base = slug(name);
-    if base.is_empty() {
-        invalid!(name => "A category name needs at least one letter or number.");
-    }
-    let parent = match form.parent_id {
-        Some(parent) => {
-            let found: Option<i64> = db::query!("SELECT id FROM terms WHERE id = {parent} AND taxonomy = 'category'")
-                .scalar()
-                .await?;
-            if found.is_none() {
-                invalid!(parent_id => "Choose a parent from the list.");
-            }
-            Some(parent)
-        }
-        None => None,
-    };
-    let under = parent.unwrap_or(0);
-    let clash: Option<i64> = db::query!(
-        "SELECT id FROM terms WHERE taxonomy = 'category' AND LOWER(name) = LOWER({name})
-         AND COALESCE(parent_id, 0) = {under}"
-    )
-    .scalar()
-    .await?;
-    if clash.is_some() {
-        invalid!(name => "A term with the name provided already exists with this parent.");
-    }
-
-    let unique = unique_category_slug(&base, parent).await?;
-    let id = db::table("terms")
-        .insert_get_id(
-            values! { taxonomy: "category", name: name, slug: unique.as_str(), description: "", parent_id: parent },
-            "id",
-        )
-        .await?;
-    // A Categories block that shows empty categories lists it at once.
-    pages::refresh().await?;
-    Ok(Json(serde_json::json!({ "id": id, "name": name, "parent_id": parent })))
-}
-
-/// A category slug no other category has: WordPress's `wp_unique_term_slug`
-/// first adds each parent's slug in turn, nearest first, then `-2`, `-3` and on.
-async fn unique_category_slug(base: &str, parent: Option<i64>) -> laravel::Result<String> {
-    async fn taken(slug: String) -> laravel::Result<bool> {
-        let found: Option<i64> = db::query!("SELECT id FROM terms WHERE taxonomy = 'category' AND slug = {slug}")
-            .scalar()
-            .await?;
-        Ok(found.is_some())
-    }
-    let mut slug = base.to_owned();
-    if !taken(slug.clone()).await? {
-        return Ok(slug);
-    }
-    let mut next = parent;
-    while let Some(parent) = next {
-        let row: Option<(String, Option<i64>)> = db::query!("SELECT slug, parent_id FROM terms WHERE id = {parent}")
-            .select_one_as()
-            .await?;
-        let Some((parent_slug, grandparent)) = row else { break };
-        slug = format!("{slug}-{parent_slug}");
-        if !taken(slug.clone()).await? {
-            return Ok(slug);
-        }
-        next = grandparent;
-    }
-    let mut number = 2;
-    while taken(format!("{slug}-{number}")).await? {
-        number += 1;
-    }
-    Ok(format!("{slug}-{number}"))
-}
-
-/// WordPress's `manage_categories`: administrators and editors.
-fn can_manage_categories(user: &User) -> bool {
-    matches!(user.role.as_str(), "administrator" | "editor")
-}
-
 /// When an entry was last saved, as the edit screen shows it, such as "December 13, 2026 at 3:42 pm".
 fn saved_at(site: &Site, at: Timestamp) -> String {
     format!("{} at {}", site.date(at), site.local(at).strftime("%-I:%M %P"))
@@ -458,16 +361,7 @@ async fn save_terms(id: i64, categories: &[i64], tags: &[String]) -> laravel::Re
     terms.sort_by_key(|term| categories.iter().position(|c| c == term));
     // As in WordPress's classic editor, a post saved with no category gets the site's default.
     if terms.is_empty() {
-        let setting: Option<serde_json::Value> =
-            db::query!("SELECT value FROM settings WHERE key = 'default_category'")
-                .scalar()
-                .await?;
-        if let Some(default) = setting.and_then(|v| v.as_str().and_then(|id| id.parse::<i64>().ok())) {
-            let found: Option<i64> = db::query!("SELECT id FROM terms WHERE id = {default} AND taxonomy = 'category'")
-                .scalar()
-                .await?;
-            terms.extend(found);
-        }
+        terms.extend(categories::default_category().await?);
     }
     for name in tags.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
         let slug = slug(name);

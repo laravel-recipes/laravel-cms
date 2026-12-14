@@ -277,6 +277,126 @@ async fn editors_add_categories_from_the_edit_screen(app: Application) -> larave
     Ok(())
 }
 
+#[laravel::test]
+async fn editors_manage_and_delete_categories(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    let author = person("au", "author").await?;
+    seed(&author).await?;
+    // Uncategorized (the default), News with Local under it, and Local's own child.
+    for (id, name, slug, parent) in [
+        (900_000_101, "Uncategorized", "uncategorized", None),
+        (900_000_102, "News", "news", None),
+        (900_000_103, "Local", "local", Some(900_000_102)),
+        (900_000_104, "Weather", "weather", Some(900_000_103)),
+    ] {
+        db::table("terms")
+            .insert(
+                values! { id: id, taxonomy: "category", name: name, slug: slug, description: "", parent_id: parent },
+            )
+            .await?;
+    }
+    db::table("settings")
+        .insert(values! { key: "default_category", value: Value::from("900000101") })
+        .await?;
+    // The published post is only in Local; the draft is in Local and News.
+    for (entry, term) in [(20, 900_000_103), (21, 900_000_103), (21, 900_000_102)] {
+        db::table("entry_terms")
+            .insert(values! { entry_id: entry, term_id: term, position: 0 })
+            .await?;
+    }
+    db::table("menus")
+        .insert(values! { id: 1, name: "Main", slug: "main" })
+        .await?;
+    for (id, parent, kind, target) in [(1, None, "term", Some(900_000_103)), (2, Some(1), "custom", None)] {
+        db::table("menu_items")
+            .insert(values! { id: id, menu_id: 1, parent_id: parent, kind: kind, target_id: target, url: "/x/" })
+            .await?;
+    }
+    app.command("pages:render").await.assert_successful();
+    app.get("/category/news/local/").await.assert_ok();
+
+    // Counts are published posts directly in a category, as WordPress counts them.
+    app.get("/admin/categories")
+        .acting_as(&editor)
+        .await
+        .assert_inertia()
+        .component("admin/Categories")
+        .has_count("categories", 4)
+        .equals("categories.0.name", "Local")
+        .equals("categories.0.count", 1)
+        .equals("categories.1.count", 0)
+        .equals("default_category", 900_000_101)
+        .equals("urls.900000103", "/category/news/local/");
+
+    // A typed slug another category has is refused; an empty one is made from the name.
+    app.put("/admin/categories/900000104")
+        .form([("name", "Weather"), ("slug", "news"), ("parent_id", "900000103")])
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["slug"]);
+    app.put("/admin/categories/900000104")
+        .form([
+            ("name", "News"),
+            ("slug", ""),
+            ("parent_id", "900000103"),
+            ("description", "Rain."),
+        ])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    let renamed: Option<(String, String)> = db::query!("SELECT name, slug FROM terms WHERE id = 900000104")
+        .select_one_as()
+        .await?;
+    assert_eq!(renamed, Some(("News".into(), "news-local".into())));
+    // A category can't go under itself or anything under it.
+    app.put("/admin/categories/900000102")
+        .form([("name", "News"), ("slug", "news"), ("parent_id", "900000104")])
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["parent_id"]);
+
+    // Deleting Local moves its child up to News, puts the post that was only in Local in the
+    // default, and takes its menu item off the menu, its child moving up.
+    app.delete("/admin/categories/900000103")
+        .acting_as(&editor)
+        .await
+        .assert_redirect_to("/admin/categories");
+    let parent: Option<Option<i64>> = db::query!("SELECT parent_id FROM terms WHERE id = 900000104")
+        .scalar()
+        .await?;
+    assert_eq!(parent, Some(Some(900_000_102)));
+    let placed: Vec<(i64, i64)> = db::query!("SELECT entry_id, term_id FROM entry_terms ORDER BY entry_id, term_id")
+        .select_as()
+        .await?;
+    assert_eq!(placed, [(20, 900_000_101), (21, 900_000_102)]);
+    let items: Vec<(i64, Option<i64>)> = db::query!("SELECT id, parent_id FROM menu_items ORDER BY id")
+        .select_as()
+        .await?;
+    assert_eq!(items, [(2, None)]);
+    app.get("/category/news/local/").await.assert_not_found();
+    app.get("/category/uncategorized/")
+        .await
+        .assert_ok()
+        .assert_see("Hello");
+
+    // The default category stays, and authors can't manage categories.
+    app.delete("/admin/categories/900000101")
+        .acting_as(&editor)
+        .await
+        .assert_invalid(&["category"]);
+    app.get("/admin/categories").acting_as(&author).await.assert_forbidden();
+    app.delete("/admin/categories/900000102")
+        .acting_as(&author)
+        .await
+        .assert_forbidden();
+    let left = db::table("terms")
+        .filter(db::col("taxonomy").eq("category"))
+        .count()
+        .await?;
+    assert_eq!(left, 3);
+    Ok(())
+}
+
 #[laravel::test(app = importing)]
 async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
     let editor = person("ed", "editor").await?;

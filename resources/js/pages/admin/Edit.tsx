@@ -2,6 +2,7 @@ import { router, useForm, usePage } from '@inertiajs/react';
 import type { PaletteColor } from '../../site/palette';
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import Editor from '../../admin/editor/Editor';
+import { firstError, postJson } from '../../admin/json';
 import { MediaPicker } from '../../admin/media';
 import AdminLayout from '../../layouts/AdminLayout';
 
@@ -322,20 +323,6 @@ export default function Edit({
 
 const field = 'mt-1 block w-full rounded-sm border border-[#19140035] px-2 py-1.5 font-normal';
 
-/** Posts JSON to an admin route with the CSRF token Laravel keeps in the `XSRF-TOKEN` cookie. */
-function postJson(url: string, body: unknown) {
-    const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1];
-    return fetch(url, {
-        method: 'POST',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            ...(token ? { 'X-XSRF-TOKEN': decodeURIComponent(token) } : {}),
-        },
-        body: JSON.stringify(body),
-    });
-}
-
 function Panel({ title, children }: { title: string; children: ReactNode }) {
     return (
         <section className="space-y-3 rounded-sm border border-[#19140035] bg-white p-4 text-sm">
@@ -412,15 +399,12 @@ function AddCategory({
                 name,
                 parent_id: parent === '' ? null : Number(parent),
             });
-            const body = await response.json().catch(() => ({}));
             if (response.ok) {
-                onAdded(body as Props['categories'][number]);
+                onAdded((await response.json()) as Props['categories'][number]);
                 setName('');
                 setParent('');
             } else {
-                const errors = (body as { errors?: Record<string, string[] | string> }).errors ?? {};
-                const first = Object.values(errors)[0];
-                setError((Array.isArray(first) ? first[0] : first) ?? 'The category could not be added.');
+                setError(await firstError(response, 'The category could not be added.'));
             }
         } finally {
             setAdding(false);

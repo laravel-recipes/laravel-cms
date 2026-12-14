@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 const menu = [
     { label: 'Dashboard', href: '/admin', match: /^\/admin\/?$/ },
     { label: 'Posts', href: '/admin/entries?kind=post', match: /^\/admin\/entries(?!.*kind=page)/ },
+    { label: 'Categories', href: '/admin/categories', match: /^\/admin\/categories/, sub: true },
     { label: 'Media', href: '/admin/media', match: /^\/admin\/media/ },
     { label: 'Pages', href: '/admin/entries?kind=page', match: /^\/admin\/entries.*kind=page/ },
     { label: 'Comments', href: '/admin/comments', match: /^\/admin\/comments/ },
@@ -41,7 +42,7 @@ export default function AdminLayout({
                                     <Link
                                         href={item.href}
                                         aria-current={current ? 'page' : undefined}
-                                        className={`block rounded-sm px-2 py-1.5 ${current ? 'bg-white/15 text-white' : 'hover:bg-white/10 hover:text-white'}`}
+                                        className={`block rounded-sm py-1.5 ${'sub' in item ? 'pr-2 pl-5 text-xs' : 'px-2'} ${current ? 'bg-white/15 text-white' : 'hover:bg-white/10 hover:text-white'}`}
                                     >
                                         {item.label}
                                     </Link>
