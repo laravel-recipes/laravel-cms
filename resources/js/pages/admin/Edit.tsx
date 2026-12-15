@@ -36,8 +36,13 @@ interface Props {
     /** Whether this user may open the media library, as WordPress's `upload_files`. */
     can_upload: boolean;
     palette: PaletteColor[];
-    /** Whether this is the user's own draft, which saves itself as they type. */
-    autosaves: boolean;
+    /**
+     * Where typing autosaves: into the user's own draft itself, into their separate copy for
+     * anything else, or nowhere while WordPress owns the content.
+     */
+    autosaves: 'draft' | 'copy' | null;
+    /** The user's autosave copy, when it's newer than the entry and differs from it. */
+    autosave: { title: string; content: string; saved: string } | null;
     /** Whether this user may add categories here, as WordPress's `manage_categories`. */
     can_add_categories: boolean;
 }
@@ -57,6 +62,7 @@ export default function Edit({
     can_upload,
     palette,
     autosaves,
+    autosave,
     can_add_categories,
 }: Props) {
     const { errors } = usePage<{ errors: Record<string, string> }>().props;
@@ -101,11 +107,23 @@ export default function Edit({
             off();
         };
     }, [unsaved, entry.id]);
-    // As in WordPress, the author's own draft saves itself a few seconds after they stop typing.
-    // Only the title and content autosave, so they stop counting as unsaved once it succeeds;
-    // status, terms and SEO still wait for Save.
+    // As in WordPress, typing autosaves a few seconds after it stops. The author's own draft takes
+    // the title and content itself, so they stop counting as unsaved; anything else keeps them in
+    // the user's separate copy and stays unsaved until Save. Status, terms and SEO wait for Save.
     const [updated, setUpdated] = useState(entry.updated);
     const [autosaving, setAutosaving] = useState(false);
+    const [autosaved, setAutosaved] = useState<string | null>(null);
+    // The copy the edit screen offers, and the content the editor opened with, which restoring
+    // the copy replaces.
+    const [offered, setOffered] = useState(autosave);
+    useEffect(() => setOffered(autosave), [autosave]);
+    const [opened, setOpened] = useState({ content: entry.content, version: 0 });
+    const restore = () => {
+        if (!offered) return;
+        form.setData((data) => ({ ...data, title: offered.title, content: offered.content }));
+        setOpened((was) => ({ content: offered.content, version: was.version + 1 }));
+        setOffered(null);
+    };
     const [kept, setKept] = useState({ title: entry.title, content: entry.content });
     useEffect(() => setKept({ title: entry.title, content: entry.content }), [entry.title, entry.content]);
     const { title, content } = form.data;
@@ -117,9 +135,14 @@ export default function Edit({
             try {
                 const response = await postJson(`/admin/entries/${entry.id}/autosave`, { title, content });
                 if (response.ok) {
-                    form.setDefaults({ title, content });
+                    const saved = (await response.json()) as { into: 'draft' | 'copy'; updated: string };
                     setKept({ title, content });
-                    setUpdated(((await response.json()) as { updated: string }).updated);
+                    if (saved.into === 'draft') {
+                        form.setDefaults({ title, content });
+                        setUpdated(saved.updated);
+                    } else {
+                        setAutosaved(saved.updated);
+                    }
                 }
             } finally {
                 setAutosaving(false);
@@ -148,6 +171,20 @@ export default function Edit({
         <AdminLayout title={`Edit ${noun}`} section={entry.kind === 'page' ? 'Pages' : 'Posts'}>
             <form onSubmit={save} className="flex flex-wrap items-start gap-6">
                 <div className="min-w-0 flex-1 space-y-4">
+                    {offered && (
+                        <div className="flex flex-wrap items-center gap-3 rounded-sm border-l-4 border-amber-500 bg-amber-50 p-3 text-sm text-amber-900">
+                            <p className="flex-1">
+                                There is an autosave of this {noun.toLowerCase()} from {offered.saved} that is more
+                                recent than the version below.
+                            </p>
+                            <button type="button" onClick={restore} className="font-medium underline">
+                                Restore the autosave
+                            </button>
+                            <button type="button" onClick={() => setOffered(null)} aria-label="Dismiss this notice">
+                                ×
+                            </button>
+                        </div>
+                    )}
                     <input
                         value={form.data.title}
                         onChange={(event) => form.setData('title', event.target.value)}
@@ -156,7 +193,8 @@ export default function Edit({
                         className="w-full rounded-sm border border-[#19140035] bg-white px-4 py-3 text-2xl font-medium focus:border-[#1b1b18] focus:outline-none"
                     />
                     <Editor
-                        content={entry.content}
+                        key={opened.version}
+                        content={opened.content}
                         entry={entry.id}
                         canUpload={can_upload}
                         palette={palette}
@@ -181,9 +219,12 @@ export default function Edit({
                         </label>
                         {form.errors.status && <p className="text-[#F53003]">{form.errors.status}</p>}
                         {autosaving ? (
-                            <p className="text-[#706f6c]">Saving draft…</p>
+                            <p className="text-[#706f6c]">{autosaves === 'draft' ? 'Saving draft…' : 'Autosaving…'}</p>
                         ) : (
                             updated && <p className="text-[#706f6c]">Last saved {updated}</p>
+                        )}
+                        {autosaved && !autosaving && form.isDirty && (
+                            <p className="text-[#706f6c]">Autosaved {autosaved}</p>
                         )}
                         {entry.url && entry.status === 'publish' && (
                             <a href={entry.url} target="_blank" rel="noreferrer" className="block underline">

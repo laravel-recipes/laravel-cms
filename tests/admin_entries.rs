@@ -150,7 +150,6 @@ fn importing() -> Application {
 async fn authors_drafts_autosave_into_the_draft_itself(app: Application) -> laravel::Result<()> {
     let author = person("au", "author").await?;
     seed(&author).await?;
-    let editor = person("ed", "editor").await?;
     db::table("entries")
         .filter(db::col("id").eq(20))
         .update(values! { status: "draft", path: None::<String> })
@@ -160,7 +159,7 @@ async fn authors_drafts_autosave_into_the_draft_itself(app: Application) -> lara
         .acting_as(&author)
         .await
         .assert_inertia()
-        .equals("autosaves", true);
+        .equals("autosaves", "draft");
     let typed = "<!-- wp:paragraph -->\n<p>Half a thought &amp; more</p>\n<!-- /wp:paragraph -->";
     let response = app
         .post("/admin/entries/20/autosave")
@@ -182,29 +181,75 @@ async fn authors_drafts_autosave_into_the_draft_itself(app: Application) -> lara
     let revisions = db::table("entry_revisions").count().await?;
     assert_eq!(revisions, 0);
 
-    // Someone else's draft, and anything published, wait for Save.
-    app.get("/admin/entries/21/edit")
+    Ok(())
+}
+
+#[laravel::test]
+async fn published_entries_autosave_into_a_separate_copy(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    let other = person("jo", "editor").await?;
+    seed(&editor).await?;
+    app.command("pages:render").await.assert_successful();
+    let typed = "<!-- wp:paragraph -->\n<p>Not ready yet.</p>\n<!-- /wp:paragraph -->";
+
+    // A published page autosaves beside itself, so the site and the page stay as they were.
+    app.get("/admin/entries/22/edit")
         .acting_as(&editor)
         .await
         .assert_inertia()
-        .equals("autosaves", false);
-    app.post("/admin/entries/21/autosave")
-        .json(json!({ "title": "Not mine", "content": typed }))
+        .equals("autosaves", "copy")
+        .equals("autosave", Value::Null);
+    let response = app
+        .post("/admin/entries/22/autosave")
+        .json(json!({ "title": "About us", "content": typed }))
+        .acting_as(&editor)
+        .await;
+    response.assert_successful();
+    assert_eq!(response.json()["into"], "copy");
+    let live: Option<(String, String)> = db::query!("SELECT title, content FROM entries WHERE id = 22")
+        .select_one_as()
+        .await?;
+    assert_eq!(live, Some(("About".into(), CONTENT.into())));
+    app.get("/about/")
+        .await
+        .assert_see("About")
+        .assert_dont_see("Not ready yet.");
+
+    // Reopening offers it to its author only, as WordPress's autosave notice does.
+    app.get("/admin/entries/22/edit")
         .acting_as(&editor)
         .await
-        .assert_status(409);
+        .assert_inertia()
+        .equals("autosave.title", "About us")
+        .equals("autosave.content", typed);
+    app.get("/admin/entries/22/edit")
+        .acting_as(&other)
+        .await
+        .assert_inertia()
+        .equals("autosave", Value::Null);
+
+    // Typing back to what's saved drops it, and so does Save.
     app.post("/admin/entries/22/autosave")
-        .json(json!({ "title": "Live", "content": typed }))
+        .json(json!({ "title": "About", "content": CONTENT }))
         .acting_as(&editor)
         .await
-        .assert_status(409);
-    let titles: Vec<String> = db::query!("SELECT title FROM entries WHERE id IN (21, 22) ORDER BY id")
-        .select_as::<(String,)>()
-        .await?
-        .into_iter()
-        .map(|(title,)| title)
-        .collect();
-    assert_eq!(titles, ["Someone else's draft", "About"]);
+        .assert_successful();
+    assert_eq!(db::table("entry_autosaves").count().await?, 0);
+    for user in [&editor, &other] {
+        app.post("/admin/entries/22/autosave")
+            .json(json!({ "title": "About us", "content": typed }))
+            .acting_as(user)
+            .await
+            .assert_successful();
+    }
+    app.put("/admin/entries/22")
+        .form([("title", "About us"), ("content", typed), ("status", "publish")])
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    let left: Vec<(i64,)> = db::query!("SELECT author_id FROM entry_autosaves").select_as().await?;
+    assert_eq!(left, [(other.id as i64,)]);
+    app.get("/about/").await.assert_see("Not ready yet.");
     Ok(())
 }
 
@@ -537,8 +582,14 @@ async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> la
         .acting_as(&editor)
         .await
         .assert_invalid(&["status"]);
+    app.post("/admin/entries/20/autosave")
+        .json(json!({ "title": "Lost", "content": CONTENT }))
+        .acting_as(&editor)
+        .await
+        .assert_status(409);
     let title: Option<String> = db::query!("SELECT title FROM entries WHERE id = 20").scalar().await?;
     assert_eq!(title.as_deref(), Some("Hello"));
+    assert_eq!(db::table("entry_autosaves").count().await?, 0);
     Ok(())
 }
 

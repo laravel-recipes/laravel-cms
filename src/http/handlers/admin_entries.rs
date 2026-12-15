@@ -165,6 +165,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
     let of = |taxonomy: &'static str| chosen.iter().filter(move |t| t.taxonomy == taxonomy);
     // The site's Yoast templates, which an entry without its own uses.
     let default = |setting: &str| site.seo.get(&format!("{setting}_{}", entry.kind)).cloned();
+    let autosave = newer_autosave(&user, &entry).await?;
     let featured: Option<Media> = match entry.featured_media_id {
         Some(media) => {
             db::query!("SELECT id, file, alt, width, height, sizes FROM media WHERE id = {media}")
@@ -194,6 +195,9 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             "statuses" => labels(&statuses),
             "locked" => locked(),
             "autosaves" => autosaves(&user, &entry),
+            "autosave" => autosave.map(|a| serde_json::json!({
+                "title": a.title, "content": a.content, "saved": saved_at(&site, a.updated_at),
+            })),
             "can_add_categories" => categories::can_manage(&user) && locked().is_none(),
             "palette" => site.palette.clone(),
             "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
@@ -270,6 +274,8 @@ pub async fn update(
             featured_media_id: form.featured_media_id, updated_at: now.clone(),
         })
         .await?;
+    // What was saved replaces the user's autosave copy, as in WordPress.
+    forget_autosave(id, user.id as i64).await?;
     if entry.kind == "post" {
         // A post that leaves the category its URL uses moves, as its WordPress permalink would.
         let categories_now = categories::category_paths().await?;
@@ -312,36 +318,89 @@ pub struct AutosaveForm {
     content: Option<String>,
 }
 
-/// Saves a draft's title and content while its author types, as WordPress's
-/// autosave does: into the draft itself, without a revision, and leaving its
-/// status, terms and SEO for Save. Only the author's own drafts autosave, so an
-/// autosave never changes what the site shows or what someone else is writing.
+/// Saves what's typed into an entry while its author types, as WordPress's
+/// autosave does. The author's own draft takes it itself, without a revision.
+/// Anything else, such as a published post or someone else's draft, keeps it in
+/// the user's own autosave copy, so the site and other people's work don't
+/// change until Save; typing back to what's saved drops the copy. Status, terms
+/// and SEO always wait for Save.
 pub async fn autosave(
     user: Authenticated<User>,
     Params(id): Params<i64>,
     Valid(form): Valid<AutosaveForm>,
 ) -> laravel::Result<Json<serde_json::Value>> {
     let entry = editable(&user, id).await?;
-    if !autosaves(&user, &entry) {
+    let Some(into) = autosaves(&user, &entry) else {
         laravel::abort!(409);
-    }
+    };
+    let (title, content) = (form.title.unwrap_or_default(), form.content.unwrap_or_default());
     let now = Timestamp::now();
-    db::table("entries")
-        .filter(col("id").eq(id))
-        .filter(col("status").eq("draft"))
-        .update(values! {
-            title: form.title.unwrap_or_default(), content: form.content.unwrap_or_default(), updated_at: now,
-        })
-        .await?;
-    Ok(Json(
-        serde_json::json!({ "updated": saved_at(&Site::load().await?, now) }),
-    ))
+    let author = user.id as i64;
+    if into == "draft" {
+        db::table("entries")
+            .filter(col("id").eq(id))
+            .filter(col("status").eq("draft"))
+            .update(values! { title: title.as_str(), content: content.as_str(), updated_at: now })
+            .await?;
+    } else if title == entry.title && content == entry.content {
+        forget_autosave(id, author).await?;
+    } else {
+        db::table("entry_autosaves")
+            .upsert(
+                vec![values! {
+                    entry_id: id, author_id: author, title: title.as_str(), content: content.as_str(), updated_at: now,
+                }],
+                ["entry_id", "author_id"],
+                ["title", "content", "updated_at"],
+            )
+            .await?;
+    }
+    Ok(Json(serde_json::json!({
+        "into": into, "updated": saved_at(&Site::load().await?, now),
+    })))
 }
 
-/// Whether the editor autosaves this entry for this user: their own draft, once
-/// WordPress no longer owns the content.
-fn autosaves(user: &User, entry: &Editing) -> bool {
-    locked().is_none() && entry.status == "draft" && entry.author_id == Some(user.id as i64)
+/// Where the editor autosaves this entry for this user, once WordPress no longer
+/// owns the content: `draft` for their own draft, else `copy`.
+fn autosaves(user: &User, entry: &Editing) -> Option<&'static str> {
+    if locked().is_some() {
+        None
+    } else if entry.status == "draft" && entry.author_id == Some(user.id as i64) {
+        Some("draft")
+    } else {
+        Some("copy")
+    }
+}
+
+#[derive(db::FromRow)]
+struct Autosaved {
+    title: String,
+    content: String,
+    updated_at: Timestamp,
+}
+
+/// The user's autosave of an entry, when it's newer than the entry and differs
+/// from it, as WordPress offers one on the edit screen.
+async fn newer_autosave(user: &User, entry: &Editing) -> laravel::Result<Option<Autosaved>> {
+    let (id, author) = (entry.id, user.id as i64);
+    let autosave: Option<Autosaved> = db::query!(
+        "SELECT title, content, updated_at FROM entry_autosaves WHERE entry_id = {id} AND author_id = {author}"
+    )
+    .select_one_as()
+    .await?;
+    Ok(autosave.filter(|a| {
+        entry.updated_at.is_none_or(|saved| a.updated_at > saved)
+            && (a.title != entry.title || a.content != entry.content)
+    }))
+}
+
+async fn forget_autosave(entry: i64, author: i64) -> laravel::Result<()> {
+    db::table("entry_autosaves")
+        .filter(col("entry_id").eq(entry))
+        .filter(col("author_id").eq(author))
+        .delete()
+        .await?;
+    Ok(())
 }
 
 /// When an entry was last saved, as the edit screen shows it, such as "December 13, 2026 at 3:42 pm".
