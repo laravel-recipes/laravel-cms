@@ -71,6 +71,19 @@ fn wordpress_with(with_export: bool, plain_permalinks: bool) -> client::HttpFake
                 "categories": [2], "meta": {}, "featured_media": 0, "template": "",
                 "permalink_template": "https://wp.test/%postname%/",
             }]),
+            // A saved revision and the user's autosave, which WordPress also keeps as a revision.
+            "/wp/v2/posts/10/revisions" => json!([10, 11].map(|n| {
+                let (id, slug) = if n == 10 {
+                    (30, "10-revision-v1")
+                } else {
+                    (31, "10-autosave-v1")
+                };
+                json!({
+                    "id": id, "slug": slug, "author": 1, "title": { "raw": "Hello" },
+                    "content": { "raw": "<p>Hi.</p>" }, "excerpt": { "raw": "" },
+                    "date_gmt": "2026-12-01T09:00:00", "modified_gmt": "2026-12-01T09:00:00",
+                })
+            })),
             "/wp/v2/media" => json!([{
                 "id": 12, "slug": "boiler", "title": { "raw": "Boiler" }, "caption": { "raw": "" },
                 "description": { "raw": "" }, "alt_text": "", "mime_type": "image/jpeg", "author": 1, "post": 10,
@@ -161,6 +174,10 @@ async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) ->
     db::table("users")
         .insert(values! { id: 1, login: "ed", name: "Ed", email: "ed@acme.test", password: "$2y$10$laravel" })
         .await?;
+    // An earlier import, before autosaves were told apart, kept the autosave as a revision.
+    db::table("entry_revisions")
+        .insert(values! { id: 31, entry_id: 10, title: "Hello", content: "<p>Typing</p>", excerpt: "" })
+        .await?;
 
     app.command("wp:import")
         .await
@@ -186,6 +203,11 @@ async fn the_export_plugin_supplies_what_the_rest_api_hides(app: Application) ->
         .await?;
     assert_eq!(seo.and_then(|s| s.seo_title).as_deref(), Some("Hello from Yoast"));
     app.get("/hello/").await.assert_ok().assert_see("Hi.");
+    // The autosave isn't a revision here, and one an earlier import brought in is gone.
+    let revisions: Vec<(i64,)> = db::query!("SELECT id FROM entry_revisions ORDER BY id")
+        .select_as()
+        .await?;
+    assert_eq!(revisions, [(30,)]);
     // Resized copies keep their names; REST's `full` is the original itself.
     let sizes: Option<Value> = db::query!("SELECT sizes FROM media WHERE id = 12").scalar().await?;
     assert_eq!(

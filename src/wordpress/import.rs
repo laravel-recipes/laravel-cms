@@ -502,6 +502,19 @@ async fn import_revisions(
     entry_ids: &BTreeSet<i64>,
     report: &mut Report,
 ) -> laravel::Result<()> {
+    // WordPress keeps each user's autosave as a revision named `{parent}-autosave-v1`, as
+    // `wp_is_post_autosave` tells them apart. They're unsaved typing, not saved versions, so
+    // they aren't kept, and ones an earlier import brought in go.
+    let (autosaves, revisions): (Vec<&&WpPost>, Vec<&&WpPost>) = revisions
+        .iter()
+        .partition(|r| r.post_name.contains(&format!("{}-autosave", r.post_parent)));
+    let autosave_ids: Vec<i64> = autosaves.iter().map(|r| r.id).collect();
+    if !autosave_ids.is_empty() {
+        db::table("entry_revisions")
+            .filter(db::col("id").is_in(&autosave_ids))
+            .delete()
+            .await?;
+    }
     let rows: Vec<_> = revisions
         .iter()
         .filter(|r| entry_ids.contains(&r.post_parent))
