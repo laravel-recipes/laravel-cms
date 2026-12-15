@@ -412,7 +412,9 @@ async fn posts_follow_their_category_to_its_new_url(app: Application) -> laravel
         (900_000_204, "Uncategorized", "uncategorized", None),
     ] {
         db::table("terms")
-            .insert(values! { id: id, taxonomy: "category", name: name, slug: slug, description: "", parent_id: parent })
+            .insert(
+                values! { id: id, taxonomy: "category", name: name, slug: slug, description: "", parent_id: parent },
+            )
             .await?;
     }
     db::table("settings")
@@ -451,7 +453,10 @@ async fn posts_follow_their_category_to_its_new_url(app: Application) -> laravel
     rename("headlines").await.assert_redirect();
     assert_eq!(path(23).await?.as_deref(), Some("blog/headlines/local/second"));
     assert_eq!(path(20).await?.as_deref(), Some("blog/guides/hello"));
-    app.get("/blog/headlines/local/second/").await.assert_ok().assert_see("Second");
+    app.get("/blog/headlines/local/second/")
+        .await
+        .assert_ok()
+        .assert_see("Second");
     app.get("/blog/news/local/second/")
         .await
         .assert_status(301)
@@ -469,7 +474,10 @@ async fn posts_follow_their_category_to_its_new_url(app: Application) -> laravel
 
     // Renaming it back gives the first URL back, and both old ones lead to the live one.
     rename("news").await.assert_redirect();
-    app.get("/blog/news/local/second/").await.assert_ok().assert_see("Second");
+    app.get("/blog/news/local/second/")
+        .await
+        .assert_ok()
+        .assert_see("Second");
     app.get("/blog/headlines/local/second/")
         .await
         .assert_redirect_to("/blog/news/local/second/");
