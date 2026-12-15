@@ -137,6 +137,24 @@ async fn wordpress_roles_decide_who_edits_and_publishes(app: Application) -> lar
         .acting_as(&contributor)
         .await
         .assert_not_found();
+
+    // The menu offers each role only the screens it may open: authors upload but don't
+    // moderate or manage categories, and contributors do none of the three.
+    let author = person("au", "author").await?;
+    let editor = person("ed", "editor").await?;
+    for (user, can) in [
+        (&editor, [true, true, true]),
+        (&author, [false, false, true]),
+        (&contributor, [false, false, false]),
+    ] {
+        app.get("/admin/entries?kind=post")
+            .acting_as(user)
+            .await
+            .assert_inertia()
+            .equals("can.moderate_comments", can[0])
+            .equals("can.manage_categories", can[1])
+            .equals("can.upload_files", can[2]);
+    }
     Ok(())
 }
 

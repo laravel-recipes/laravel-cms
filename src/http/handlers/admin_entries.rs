@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::config::services::WordPress;
 use crate::content::{Media, Site, pages};
-use crate::http::handlers::categories;
+use crate::http::handlers::{categories, media};
 use crate::models::User;
 
 /// The statuses an entry can have, with the labels WordPress gives them.
@@ -200,7 +200,7 @@ pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel
             })),
             "can_add_categories" => categories::can_manage(&user) && locked().is_none(),
             "palette" => site.palette.clone(),
-            "can_upload" => matches!(user.role.as_str(), "administrator" | "editor" | "author"),
+            "can_upload" => media::can_upload(&user),
         },
     ))
 }

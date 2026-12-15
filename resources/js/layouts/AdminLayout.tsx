@@ -1,14 +1,30 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-/** The admin's screens, in WordPress's order. Users and Settings come later. */
-const menu = [
+/** What the signed-in user may do, as WordPress's capabilities of the same names. */
+interface Can {
+    moderate_comments: boolean;
+    manage_categories: boolean;
+    upload_files: boolean;
+}
+
+/**
+ * The admin's screens, in WordPress's order, each shown only to users who may open it. Users
+ * and Settings come later.
+ */
+const menu: { label: string; href: string; match: RegExp; sub?: true; needs?: keyof Can }[] = [
     { label: 'Dashboard', href: '/admin', match: /^\/admin\/?$/ },
     { label: 'Posts', href: '/admin/entries?kind=post', match: /^\/admin\/entries(?!.*kind=page)/ },
-    { label: 'Categories', href: '/admin/categories', match: /^\/admin\/categories/, sub: true },
-    { label: 'Media', href: '/admin/media', match: /^\/admin\/media/ },
+    {
+        label: 'Categories',
+        href: '/admin/categories',
+        match: /^\/admin\/categories/,
+        sub: true,
+        needs: 'manage_categories',
+    },
+    { label: 'Media', href: '/admin/media', match: /^\/admin\/media/, needs: 'upload_files' },
     { label: 'Pages', href: '/admin/entries?kind=page', match: /^\/admin\/entries.*kind=page/ },
-    { label: 'Comments', href: '/admin/comments', match: /^\/admin\/comments/ },
+    { label: 'Comments', href: '/admin/comments', match: /^\/admin\/comments/, needs: 'moderate_comments' },
 ];
 
 /** The admin's frame: WordPress's left menu, the screen's title and its flash message. */
@@ -25,7 +41,7 @@ export default function AdminLayout({
     section?: string;
     children: ReactNode;
 }) {
-    const { url, props } = usePage<{ name: string; status?: string }>();
+    const { url, props } = usePage<{ name: string; status?: string; can: Can | null }>();
     return (
         <>
             <Head title={title} />
@@ -35,20 +51,22 @@ export default function AdminLayout({
                         {props.name}
                     </Link>
                     <ul className="space-y-1">
-                        {menu.map((item) => {
-                            const current = section ? section === item.label : item.match.test(url);
-                            return (
-                                <li key={item.label}>
-                                    <Link
-                                        href={item.href}
-                                        aria-current={current ? 'page' : undefined}
-                                        className={`block rounded-sm py-1.5 ${'sub' in item ? 'pr-2 pl-5 text-xs' : 'px-2'} ${current ? 'bg-white/15 text-white' : 'hover:bg-white/10 hover:text-white'}`}
-                                    >
-                                        {item.label}
-                                    </Link>
-                                </li>
-                            );
-                        })}
+                        {menu
+                            .filter((item) => !item.needs || props.can?.[item.needs])
+                            .map((item) => {
+                                const current = section ? section === item.label : item.match.test(url);
+                                return (
+                                    <li key={item.label}>
+                                        <Link
+                                            href={item.href}
+                                            aria-current={current ? 'page' : undefined}
+                                            className={`block rounded-sm py-1.5 ${item.sub ? 'pr-2 pl-5 text-xs' : 'px-2'} ${current ? 'bg-white/15 text-white' : 'hover:bg-white/10 hover:text-white'}`}
+                                        >
+                                            {item.label}
+                                        </Link>
+                                    </li>
+                                );
+                            })}
                     </ul>
                     <Link
                         href="/admin/logout"

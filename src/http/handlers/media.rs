@@ -433,9 +433,13 @@ pub fn resized_copies(item: &Stored) -> Vec<String> {
 }
 
 /// WordPress's `upload_files`: administrators, editors and authors, not contributors.
+pub(crate) fn can_upload(user: &User) -> bool {
+    matches!(user.role.as_str(), "administrator" | "editor" | "author")
+}
+
 fn uploader(user: &User) -> laravel::Result<()> {
-    match user.role.as_str() {
-        "administrator" | "editor" | "author" => Ok(()),
-        _ => laravel::abort!(403),
+    if !can_upload(user) {
+        laravel::abort!(403);
     }
+    Ok(())
 }

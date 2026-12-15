@@ -425,9 +425,14 @@ async fn status_of(id: i64) -> laravel::Result<String> {
     }
 }
 
+/// WordPress's `moderate_comments`: administrators and editors.
+pub(crate) fn can_moderate(user: &User) -> bool {
+    matches!(user.role.as_str(), "administrator" | "editor")
+}
+
 /// Only administrators and editors moderate comments, as in WordPress.
 fn moderator(user: &User) -> laravel::Result<()> {
-    if !matches!(user.role.as_str(), "administrator" | "editor") {
+    if !can_moderate(user) {
         laravel::abort!(403);
     }
     Ok(())
