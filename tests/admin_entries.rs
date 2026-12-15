@@ -397,6 +397,88 @@ async fn editors_manage_and_delete_categories(app: Application) -> laravel::Resu
     Ok(())
 }
 
+#[laravel::test]
+async fn posts_follow_their_category_to_its_new_url(app: Application) -> laravel::Result<()> {
+    let editor = person("ed", "editor").await?;
+    seed(&editor).await?;
+    db::table("settings")
+        .filter(db::col("key").eq("permalink_structure"))
+        .update(values! { value: Value::from("/blog/%category%/%postname%/") })
+        .await?;
+    for (id, name, slug, parent) in [
+        (900_000_201, "News", "news", None),
+        (900_000_202, "Local", "local", Some(900_000_201)),
+        (900_000_203, "Guides", "guides", None),
+        (900_000_204, "Uncategorized", "uncategorized", None),
+    ] {
+        db::table("terms")
+            .insert(values! { id: id, taxonomy: "category", name: name, slug: slug, description: "", parent_id: parent })
+            .await?;
+    }
+    db::table("settings")
+        .insert(values! { key: "default_category", value: Value::from("900000204") })
+        .await?;
+    // Post 20's URL uses Guides, though Local is its lowest category, as a Yoast primary
+    // category makes it; post 23 is only in Local.
+    db::table("entries")
+        .filter(db::col("id").eq(20))
+        .update(values! { path: "blog/guides/hello" })
+        .await?;
+    db::table("entries")
+        .insert(values! {
+            id: 23, "type": "post", status: "publish", slug: "second", path: "blog/news/local/second",
+            title: "Second", content: CONTENT, excerpt: "", author_id: editor.id as i64, fields: json!({}),
+            published_at: Timestamp::now(), created_at: Timestamp::now(), updated_at: Timestamp::now(),
+        })
+        .await?;
+    for (entry, term) in [(20, 900_000_202), (20, 900_000_203), (23, 900_000_202)] {
+        db::table("entry_terms")
+            .insert(values! { entry_id: entry, term_id: term, position: 0 })
+            .await?;
+    }
+    app.command("pages:render").await.assert_successful();
+    let path = |id: i64| async move {
+        let path: Option<String> = db::query!("SELECT path FROM entries WHERE id = {id}").scalar().await?;
+        laravel::Result::<Option<String>>::Ok(path)
+    };
+    let rename = |slug: &'static str| {
+        app.put("/admin/categories/900000201")
+            .form([("name", "News"), ("slug", slug)])
+            .acting_as(&editor)
+    };
+
+    // Renaming a parent moves its subcategory's posts, and the old URL sends them on.
+    rename("headlines").await.assert_redirect();
+    assert_eq!(path(23).await?.as_deref(), Some("blog/headlines/local/second"));
+    assert_eq!(path(20).await?.as_deref(), Some("blog/guides/hello"));
+    app.get("/blog/headlines/local/second/").await.assert_ok().assert_see("Second");
+    app.get("/blog/news/local/second/")
+        .await
+        .assert_status(301)
+        .assert_redirect_to("/blog/headlines/local/second/");
+
+    // Deleting the category a URL uses moves the post to the one it has left.
+    app.delete("/admin/categories/900000203")
+        .acting_as(&editor)
+        .await
+        .assert_redirect();
+    assert_eq!(path(20).await?.as_deref(), Some("blog/headlines/local/hello"));
+    app.get("/blog/guides/hello/")
+        .await
+        .assert_redirect_to("/blog/headlines/local/hello/");
+
+    // Renaming it back gives the first URL back, and both old ones lead to the live one.
+    rename("news").await.assert_redirect();
+    app.get("/blog/news/local/second/").await.assert_ok().assert_see("Second");
+    app.get("/blog/headlines/local/second/")
+        .await
+        .assert_redirect_to("/blog/news/local/second/");
+    app.get("/blog/guides/hello/")
+        .await
+        .assert_redirect_to("/blog/news/local/hello/");
+    Ok(())
+}
+
 #[laravel::test(app = importing)]
 async fn edits_wait_until_wordpress_stops_being_imported(app: Application) -> laravel::Result<()> {
     let editor = person("ed", "editor").await?;

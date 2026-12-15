@@ -175,6 +175,7 @@ pub async fn update(
         }
         typed
     };
+    let before = category_paths().await?;
     db::table("terms")
         .filter(col("id").eq(id))
         .update(values! {
@@ -182,6 +183,7 @@ pub async fn update(
             description: form.description.unwrap_or_default(),
         })
         .await?;
+    refile_posts(&before).await?;
     pages::refresh().await?;
     Ok(Redirect::back().with("status", "Category updated."))
 }
@@ -200,6 +202,7 @@ pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> lara
         invalid!(category => "The default category can't be deleted. Choose another default first.");
     }
 
+    let before = category_paths().await?;
     db::table("terms")
         .filter(col("taxonomy").eq("category"))
         .filter(col("parent_id").eq(id))
@@ -232,8 +235,111 @@ pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> lara
         db::table("menu_items").filter(col("id").eq(item)).delete().await?;
     }
     db::table("terms").filter(col("id").eq(id)).delete().await?;
+    refile_posts(&before).await?;
     pages::refresh().await?;
     Ok(Redirect::to("/admin/categories").with("status", "Category deleted."))
+}
+
+/// Each category's slug path, with its parents' slugs first, as `news/local`:
+/// what WordPress puts in place of `%category%`.
+async fn category_paths() -> laravel::Result<HashMap<i64, String>> {
+    let rows: Vec<(i64, String, Option<i64>)> =
+        db::query!("SELECT id, slug, parent_id FROM terms WHERE taxonomy = 'category'")
+            .select_as()
+            .await?;
+    let slugs: HashMap<i64, (&str, Option<i64>)> =
+        rows.iter().map(|(id, slug, p)| (*id, (slug.as_str(), *p))).collect();
+    // `term_path` puts its base first, so an empty base leaves a leading slash to trim.
+    Ok(rows
+        .iter()
+        .map(|(id, ..)| (*id, term_path("", *id, &slugs).trim_start_matches('/').to_owned()))
+        .collect())
+}
+
+/// Follows a change to categories into posts' URLs, as WordPress's permalinks do
+/// under a structure with `%category%`. A post whose path holds one category's
+/// slug path, as `before` had it, takes that category's path now; when it's no
+/// longer in that category, as after a delete, it takes the category WordPress
+/// would pick, its lowest, else the default. Each old URL redirects to the new
+/// one with a 301, as WordPress's canonical redirect sends it. Paths that hold
+/// no category's path, such as ones a plugin made, stay as they are.
+async fn refile_posts(before: &HashMap<i64, String>) -> laravel::Result<()> {
+    let structure: Option<serde_json::Value> =
+        db::query!("SELECT value FROM settings WHERE key = 'permalink_structure'")
+            .scalar()
+            .await?;
+    let structure = structure
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let segments: Vec<&str> = structure.trim_matches('/').split('/').collect();
+    let Some(at) = segments.iter().position(|s| *s == "%category%") else {
+        return Ok(());
+    };
+    let after_count = segments.len() - at - 1;
+    let after = category_paths().await?;
+    let by_path: HashMap<&str, i64> = before.iter().map(|(id, path)| (path.as_str(), *id)).collect();
+    let default = default_category().await?;
+    let site = Site::load().await?;
+
+    let posts: Vec<(i64, String)> = db::query!("SELECT id, path FROM entries WHERE type = 'post' AND path IS NOT NULL")
+        .select_as()
+        .await?;
+    let filed: Vec<(i64, i64)> = db::query!(
+        "SELECT et.entry_id, et.term_id FROM entry_terms et JOIN terms t ON t.id = et.term_id
+         WHERE t.taxonomy = 'category' ORDER BY et.term_id"
+    )
+    .select_as()
+    .await?;
+    for (id, path) in posts {
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() <= at + after_count {
+            continue;
+        }
+        let middle = parts[at..parts.len() - after_count].join("/");
+        let Some(&was) = by_path.get(middle.as_str()) else {
+            continue;
+        };
+        let mut categories = filed.iter().filter(|(entry, _)| *entry == id).map(|(_, term)| *term);
+        let now = match after.get(&was) {
+            Some(_) if filed.contains(&(id, was)) => Some(was),
+            _ => categories.next().or(default),
+        };
+        let Some(category) = now.and_then(|c| after.get(&c)).filter(|p| **p != middle) else {
+            continue;
+        };
+        let moved = [&parts[..at], &[category.as_str()], &parts[parts.len() - after_count..]]
+            .concat()
+            .join("/");
+        db::table("entries")
+            .filter(col("id").eq(id))
+            .update(values! { path: moved.as_str() })
+            .await?;
+        redirect(&site.url(id, &path), &site.url(id, &moved)).await?;
+    }
+    Ok(())
+}
+
+/// Sends `from` to `to` with a 301. Redirects that led to `from` now lead to `to`,
+/// and one from `to` goes, since redirects are matched before pages and `to` is live again.
+async fn redirect(from: &str, to: &str) -> laravel::Result<()> {
+    let same = |a: &str, b: &str| a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'));
+    let rules: Vec<(i64, String, String)> = db::query!("SELECT id, source, target FROM redirects WHERE regex = false")
+        .select_as()
+        .await?;
+    for (rule, source, target) in rules {
+        if same(&source, to) || same(&source, from) {
+            db::table("redirects").filter(col("id").eq(rule)).delete().await?;
+        } else if same(&target, from) {
+            db::table("redirects")
+                .filter(col("id").eq(rule))
+                .update(values! { target: to })
+                .await?;
+        }
+    }
+    db::table("redirects")
+        .insert(values! { source: from, target: to, status_code: 301, regex: false, enabled: true })
+        .await?;
+    Ok(())
 }
 
 /// The site's default category, which posts saved with none go in: WordPress's
