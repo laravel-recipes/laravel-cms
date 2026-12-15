@@ -484,6 +484,39 @@ async fn posts_follow_their_category_to_its_new_url(app: Application) -> laravel
     app.get("/blog/guides/hello/")
         .await
         .assert_redirect_to("/blog/news/local/hello/");
+
+    // Saving a post keeps its URL while it stays in the category the URL uses, even beside a
+    // lower one, and moves it when it leaves that category.
+    let save = |categories: &[&'static str]| {
+        let mut form = vec![("title", "Second"), ("content", CONTENT), ("status", "publish")];
+        let keys = ["categories[0]", "categories[1]"];
+        form.extend(keys.iter().copied().zip(categories.iter().copied()));
+        app.put("/admin/entries/23").form(form).acting_as(&editor)
+    };
+    save(&["900000202", "900000201"]).await.assert_redirect();
+    assert_eq!(path(23).await?.as_deref(), Some("blog/news/local/second"));
+    save(&["900000204"]).await.assert_redirect();
+    assert_eq!(path(23).await?.as_deref(), Some("blog/uncategorized/second"));
+    app.get("/blog/uncategorized/second/")
+        .await
+        .assert_ok()
+        .assert_see("Second");
+    app.get("/blog/news/local/second/")
+        .await
+        .assert_redirect_to("/blog/uncategorized/second/");
+    app.get("/blog/headlines/local/second/")
+        .await
+        .assert_redirect_to("/blog/uncategorized/second/");
+
+    // Moving back gives the old URL back, and the one it left now sends visitors there.
+    save(&["900000202"]).await.assert_redirect();
+    app.get("/blog/news/local/second/")
+        .await
+        .assert_ok()
+        .assert_see("Second");
+    app.get("/blog/uncategorized/second/")
+        .await
+        .assert_redirect_to("/blog/news/local/second/");
     Ok(())
 }
 

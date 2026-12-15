@@ -271,7 +271,10 @@ pub async fn update(
         })
         .await?;
     if entry.kind == "post" {
+        // A post that leaves the category its URL uses moves, as its WordPress permalink would.
+        let categories_now = categories::category_paths().await?;
         save_terms(id, &form.categories, &form.tags).await?;
+        categories::refile_posts(&categories_now, Some(id)).await?;
     }
     if form.status == "publish" {
         db::table("entries")

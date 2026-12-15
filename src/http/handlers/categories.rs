@@ -183,7 +183,7 @@ pub async fn update(
             description: form.description.unwrap_or_default(),
         })
         .await?;
-    refile_posts(&before).await?;
+    refile_posts(&before, None).await?;
     pages::refresh().await?;
     Ok(Redirect::back().with("status", "Category updated."))
 }
@@ -235,14 +235,14 @@ pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> lara
         db::table("menu_items").filter(col("id").eq(item)).delete().await?;
     }
     db::table("terms").filter(col("id").eq(id)).delete().await?;
-    refile_posts(&before).await?;
+    refile_posts(&before, None).await?;
     pages::refresh().await?;
     Ok(Redirect::to("/admin/categories").with("status", "Category deleted."))
 }
 
 /// Each category's slug path, with its parents' slugs first, as `news/local`:
 /// what WordPress puts in place of `%category%`.
-async fn category_paths() -> laravel::Result<HashMap<i64, String>> {
+pub(crate) async fn category_paths() -> laravel::Result<HashMap<i64, String>> {
     let rows: Vec<(i64, String, Option<i64>)> =
         db::query!("SELECT id, slug, parent_id FROM terms WHERE taxonomy = 'category'")
             .select_as()
@@ -261,9 +261,9 @@ async fn category_paths() -> laravel::Result<HashMap<i64, String>> {
 /// slug path, as `before` had it, takes that category's path now; when it's no
 /// longer in that category, as after a delete, it takes the category WordPress
 /// would pick, its lowest, else the default. Each old URL redirects to the new
-/// one with a 301, as WordPress's canonical redirect sends it. Paths that hold
-/// no category's path, such as ones a plugin made, stay as they are.
-async fn refile_posts(before: &HashMap<i64, String>) -> laravel::Result<()> {
+/// one with a 301, as WordPress's canonical redirect sends it. Paths that hold no category's path, such as ones a plugin made, stay as
+/// they are. `only` limits it to one post, such as the one just saved.
+pub(crate) async fn refile_posts(before: &HashMap<i64, String>, only: Option<i64>) -> laravel::Result<()> {
     let structure: Option<serde_json::Value> =
         db::query!("SELECT value FROM settings WHERE key = 'permalink_structure'")
             .scalar()
@@ -290,7 +290,7 @@ async fn refile_posts(before: &HashMap<i64, String>) -> laravel::Result<()> {
     )
     .select_as()
     .await?;
-    for (id, path) in posts {
+    for (id, path) in posts.into_iter().filter(|(id, ..)| only.is_none_or(|only| only == *id)) {
         let parts: Vec<&str> = path.split('/').collect();
         if parts.len() <= at + after_count {
             continue;
